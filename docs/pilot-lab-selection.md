@@ -26,6 +26,23 @@ The following observations were recorded during the local preflight on
   resource, the Executor serving it, write access to `u`, and an active
   authorized reservation still need confirmation.
 
+## FMU Executor release alignment
+
+On 2026-11-28, FMU-Executor `0.3.11` was released from commit
+`711ec3e6e3a5bc7f8ac674587c7b9a84852eddeb`. Its canonical
+[`SOURCE.lock.json`](https://github.com/DecentraLabsCom/FMU-Executor/releases/download/v0.3.11/SOURCE.lock.json)
+records the source-tree and runtime-payload hashes and pins the OCI image to
+`ghcr.io/decentralabscom/fmu-executor:0.3.11@sha256:deb2e0704486f39134ceecb623994fbe3634f09828ef60d97850966fed6178a6`.
+The Lab Gateway and Windows/Linux Lab Station repositories now consume that
+same lock; Gateway's digest pin applies to its local-development Executor
+profile. Station package artifacts keep their own checksums and signatures.
+
+This repository alignment does not establish which revision the published
+State Space laboratory currently serves. Confirm its effective backend,
+Executor location, and observed Executor revision with the provider before the
+reservation-backed run. The pilot remains `PILOT_PENDING` until the authorized
+session and its session anchor are observed.
+
 ## First reservation-backed run
 
 The provider must confirm the `labId`, `accessURI`, `accessKey`, Executor
