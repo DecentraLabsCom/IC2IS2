@@ -6,26 +6,28 @@ import math
 import pytest
 
 from ic2is2.analyzer import analyze
+from ic2is2.capture import select_execution_interface, validate_signal
+from ic2is2.profiles import load_profile
 from ic2is2.report import comparison_report, run_report
-from ic2is2.store import load_run, save_run
+from ic2is2.store import load_run, save_run, validate_profile
 
 
 @pytest.fixture
 def capture():
     timestamp = "2026-11-27T19:00:00+00:00"
+    experiment = load_profile("statespace")
+    experiment["durationS"] = 0.3
     return {
         "startedAt": timestamp,
         "endedAt": timestamp,
-        "stepSizeS": 0.1,
-        "durationS": 0.3,
-        "controller": {"reference": 0.6, "kp": 1.0, "ki": 0.2},
+        "experiment": experiment,
         "model": {
             "fmuFile": "StateSpace.fmu",
             "fmuSha256": "a" * 64,
             "fmiVersion": "3.0",
-            "a": -0.2,
-            "b": 0.2,
+            "modelName": "StateSpace",
             "initialOutput": 0.0,
+            "executionInterface": "CoSimulation",
         },
         "softwareVersions": {"executor": "0.3.10", "fmpy": "0.3.32", "websockets": "17.1"},
         "samples": [
@@ -70,6 +72,7 @@ def test_nominal_run_is_self_contained(tmp_path, capture, image_identity):
     assert manifest["sourceKind"] == "SYNTHETIC_FIXTURE"
     assert manifest["reservationKey"] is None
     assert manifest["executorBuild"] == image_identity
+    assert manifest["experiment"] == capture["experiment"]
     assert rows == capture["samples"]
     assert probes == capture["probes"]
     metrics, residuals = analyze(manifest, rows, probes)
@@ -80,6 +83,103 @@ def test_nominal_run_is_self_contained(tmp_path, capture, image_identity):
     assert metrics["residual"]["rmse"] == 0.0
     assert metrics["network"]["rtt_median_ms"] == 3.0
     assert all(row["estimated_output"] == 0.0 for row in residuals)
+
+
+def test_profile_with_physical_units_and_no_predictor(tmp_path, capture, image_identity):
+    experiment = load_profile("smart-warehouse")
+    experiment["durationS"] = 0.3
+    capture["experiment"] = experiment
+    capture["model"].update(modelName="Warehouse", fmuFile="SmartWarehouseCell-linux64.fmu", fmiVersion="2.0")
+    capture["model"]["initialOutput"] = 1.5
+    for row in capture["samples"]:
+        row.update(reference=experiment["controller"]["reference"], process_output=1.5, feedback_output=1.5)
+        row.update(commanded_input=1.3, control_input=1.3)
+
+    run_dir = save_run(tmp_path, capture, image_identity, delay_steps=0)
+    metrics, residuals = analyze(*load_run(run_dir))
+    assert metrics["control"]["final_output"] == 1.5
+    assert metrics["residual"] is None
+    assert residuals == []
+    report = run_report(tmp_path, run_dir)
+    assert "m_per_s" in report.read_text(encoding="utf-8")
+    assert not (tmp_path / "processed" / run_dir.name / "residuals.csv").exists()
+
+    capture["samples"][0].update(commanded_input=1.5, control_input=1.5)
+    with pytest.raises(ValueError, match="input limits"):
+        save_run(tmp_path, capture, image_identity, delay_steps=0)
+
+
+def test_profile_rejects_ambiguous_limits_and_shapes():
+    profile = load_profile("statespace")
+    profile["controller"]["initialInput"] = -1
+    with pytest.raises(ValueError, match="input limits"):
+        validate_profile(profile)
+    with pytest.raises(ValueError, match="shape"):
+        validate_signal(
+            {"variable": "u", "unit": "1", "representation": "singleton-vector"},
+            {"u": {"type": "Float64", "causality": "input", "dimensions": [{"start": 2}]}},
+            "input",
+            {},
+        )
+
+
+def test_model_exchange_profile_is_supported_without_cosimulation():
+    profile = load_profile("statespace")
+    profile["executionInterface"] = "ModelExchange"
+
+    assert select_execution_interface(
+        profile, {"supportsModelExchange": True, "supportsCoSimulation": False}
+    ) == "ModelExchange"
+
+
+def test_legacy_profile_defaults_to_cosimulation():
+    profile = load_profile("statespace")
+    profile.pop("executionInterface", None)
+
+    validate_profile(profile)
+    assert select_execution_interface(profile, {"supportsCoSimulation": True}) == "CoSimulation"
+
+
+def test_profile_rejects_model_exchange_when_not_declared():
+    profile = load_profile("statespace")
+    profile["executionInterface"] = "ModelExchange"
+
+    with pytest.raises(ValueError, match="does not declare.*ModelExchange"):
+        select_execution_interface(profile, {"supportsModelExchange": False, "supportsCoSimulation": True})
+
+
+def test_profile_rejects_unknown_execution_interface():
+    profile = load_profile("statespace")
+    profile["executionInterface"] = "ScheduledExecution"
+
+    with pytest.raises(ValueError, match="is not one of"):
+        validate_profile(profile)
+
+
+def test_run_manifest_and_report_record_model_exchange(tmp_path, capture, image_identity):
+    capture["experiment"]["executionInterface"] = "ModelExchange"
+    capture["model"]["executionInterface"] = "ModelExchange"
+
+    run_dir = save_run(tmp_path, capture, image_identity, delay_steps=0)
+    manifest, _, _ = load_run(run_dir)
+    report = run_report(tmp_path, run_dir)
+
+    assert manifest["model"]["executionInterface"] == "ModelExchange"
+    assert "ModelExchange" in report.read_text(encoding="utf-8")
+
+
+def test_run_rejects_execution_interface_mismatch(tmp_path, capture, image_identity):
+    capture["experiment"]["executionInterface"] = "ModelExchange"
+
+    with pytest.raises(ValueError, match="execution interface"):
+        save_run(tmp_path, capture, image_identity, delay_steps=0)
+
+
+def test_signal_bounds_and_units_match_model_description():
+    signal = {"variable": "speed", "unit": "rad/s", "representation": "scalar"}
+    metadata = {"speed": {"type": "Real", "causality": "output", "unit": "rpm"}}
+    with pytest.raises(ValueError, match="unit"):
+        validate_signal(signal, metadata, "output", {})
 
 
 def test_delayed_feedback_is_aligned_to_the_command_time(tmp_path, capture, image_identity):

@@ -18,7 +18,11 @@ from . import __version__
 
 
 RAW_FILES = ("manifest.json", "control.csv", "network.csv")
-CAPTURE_METADATA = ("startedAt", "endedAt", "stepSizeS", "durationS", "controller")
+SCHEMA_VERSION = "0.2.0"
+RUN_SCHEMAS = {
+    "0.1.0": ("experiment-run", "control-sample"),
+    SCHEMA_VERSION: ("experiment-run-v2", "control-sample-v2"),
+}
 
 
 @cache
@@ -98,6 +102,48 @@ def check_timing(actual: float, expected: float) -> bool:
     return math.isclose(actual, expected, abs_tol=1e-9, rel_tol=0)
 
 
+def validate_profile(profile: dict) -> None:
+    validate_record("experiment-profile", profile)
+    controller = profile["controller"]
+    lower = controller["inputMin"]
+    upper = controller["inputMax"]
+    if lower >= upper or not lower <= controller["initialInput"] <= upper:
+        raise ValueError("Invalid controller input limits or initial input")
+    count = profile["durationS"] / profile["stepSizeS"]
+    if not math.isfinite(count) or count < 1 or not check_timing(count, round(count)):
+        raise ValueError("The experiment horizon must contain a whole number of steps")
+    input_name = profile["signals"]["input"]["variable"]
+    if input_name in profile["initialInputs"] or input_name in profile["parameters"]:
+        raise ValueError("Set the controlled input's initial value in the controller configuration")
+
+
+def experiment_config(manifest: dict) -> dict:
+    """Read an experiment from an archived or current manifest."""
+    if manifest["schemaVersion"] == SCHEMA_VERSION:
+        return manifest["experiment"]
+    model = manifest["model"]
+    mapping = manifest["signalMap"]
+    return {
+        "id": manifest["experimentDefinition"],
+        "title": Path(model["fmuFile"]).stem,
+        "stepSizeS": manifest["stepSizeS"],
+        "durationS": manifest["durationS"],
+        "controller": {**manifest["controller"], "inputMin": 0.0, "inputMax": 1.0},
+        "signals": {
+            "input": {"variable": mapping["controlInput"], "unit": mapping["unit"]},
+            "output": {"variable": mapping["processOutput"], "unit": mapping["unit"]},
+        },
+        "predictor": {"kind": "first-order", "a": model["a"], "b": model["b"]},
+    }
+
+
+def run_schemas(manifest: dict) -> tuple[str, str]:
+    version = manifest.get("schemaVersion")
+    if not isinstance(version, str) or version not in RUN_SCHEMAS:
+        raise ValueError(f"Unsupported run schema version: {version}")
+    return RUN_SCHEMAS[version]
+
+
 def validate_feedback(row: dict, previous: dict | None, initial_output: float) -> None:
     expected = (
         (None, 0.0, initial_output)
@@ -110,7 +156,14 @@ def validate_feedback(row: dict, previous: dict | None, initial_output: float) -
 
 
 def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> None:
-    validate_record("experiment-run", manifest)
+    manifest_schema, sample_schema = run_schemas(manifest)
+    validate_record(manifest_schema, manifest)
+    experiment = experiment_config(manifest)
+    if manifest["schemaVersion"] == SCHEMA_VERSION:
+        validate_profile(experiment)
+    expected_interface = experiment.get("executionInterface", "CoSimulation")
+    if manifest["model"]["executionInterface"] != expected_interface:
+        raise ValueError("Manifest execution interface does not match the experiment profile")
     started_at = as_utc(manifest["startedAt"])
     ended_at = as_utc(manifest["endedAt"])
     if ended_at < started_at:
@@ -118,8 +171,9 @@ def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> Non
     if not samples or not probes:
         raise ValueError("Execution must contain control samples and RTT probes")
 
-    step = manifest["stepSizeS"]
-    duration = manifest["durationS"]
+    step = experiment["stepSizeS"]
+    duration = experiment["durationS"]
+    controller = experiment["controller"]
     profile = manifest["networkProfile"]
     delay = profile["delaySteps"]
     expected_profile = f"feedback_delay_{delay}_steps" if delay else "nominal"
@@ -132,7 +186,7 @@ def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> Non
     previous_sequence = None
     previous_receive = 0
     for index, row in enumerate(samples):
-        validate_record("control-sample", row)
+        validate_record(sample_schema, row)
         if previous_sequence is not None and row["sequence"] != previous_sequence + 1:
             raise ValueError(f"Non-consecutive control sequence at row {index + 1}")
         target = min(duration, previous_time + step)
@@ -146,8 +200,10 @@ def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> Non
             raise ValueError(f"Inconsistent monotonic timestamps at sequence {row['sequence']}")
         if not started_at <= as_utc(row["received_timestamp_utc"]) <= ended_at:
             raise ValueError(f"Reception outside run UTC interval at sequence {row['sequence']}")
-        if row["reference"] != manifest["controller"]["reference"]:
+        if row["reference"] != controller["reference"]:
             raise ValueError(f"Reference changed at sequence {row['sequence']}")
+        if not controller["inputMin"] <= row["commanded_input"] <= controller["inputMax"]:
+            raise ValueError(f"Command outside input limits at sequence {row['sequence']}")
         if row["control_input"] != row["commanded_input"]:
             raise ValueError(f"Applied input differs from request at sequence {row['sequence']}")
         if row["stop_reason"] == "simulation_finished" and index != len(samples) - 1:
@@ -174,8 +230,9 @@ def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> Non
 def save_run(data_root: Path, capture: dict, image: dict, *, delay_steps: int) -> Path:
     run_id = str(uuid4())
     manifest = {
-        **{key: capture[key] for key in CAPTURE_METADATA},
-        "schemaVersion": __version__,
+        "startedAt": capture["startedAt"],
+        "endedAt": capture["endedAt"],
+        "schemaVersion": SCHEMA_VERSION,
         "runId": run_id,
         "sourceKind": "SYNTHETIC_FIXTURE",
         "status": "COMPLETED_VALID",
@@ -183,21 +240,15 @@ def save_run(data_root: Path, capture: dict, image: dict, *, delay_steps: int) -
         "reservationId": None,
         "reservationWindow": None,
         "sessionAnchor": None,
-        "experimentDefinition": "statespace-pi-v1",
-        "model": {**capture["model"], "timeMode": "external", "executionInterface": "CoSimulation"},
-        "signalMap": {
-            "reference": "PI setpoint",
-            "controlInput": "u[0]",
-            "processOutput": "y[0]",
-            "unit": "1",
-        },
+        "experiment": capture["experiment"],
+        "model": {**capture["model"], "timeMode": "external"},
         "clock": {"model": "FMU_SECONDS", "receiver": "MONOTONIC_NS_AND_UTC", "sourceUtcAvailable": False},
         "networkProfile": {
             "name": f"feedback_delay_{delay_steps}_steps" if delay_steps else "nominal",
             "linkId": "plant-to-pi",
             "method": "model_clock_feedback_buffer",
             "delaySteps": delay_steps,
-            "delayModelSeconds": delay_steps * capture["stepSizeS"],
+            "delayModelSeconds": delay_steps * capture["experiment"]["stepSizeS"],
         },
         "networkMeasurement": {
             "source": "WEBSOCKET_PING_PONG",
@@ -219,7 +270,8 @@ def save_run(data_root: Path, capture: dict, image: dict, *, delay_steps: int) -
         staging = Path(temporary) / run_id
         staging.mkdir()
         write_json(staging / "manifest.json", manifest)
-        write_rows(staging / "control.csv", list(schema("control-sample").schema["properties"]), samples)
+        sample_schema = run_schemas(manifest)[1]
+        write_rows(staging / "control.csv", list(schema(sample_schema).schema["properties"]), samples)
         write_rows(staging / "network.csv", list(schema("network-sample").schema["properties"]), probes)
         (staging / "checksums.txt").write_text(checksum_text(staging, RAW_FILES), encoding="utf-8", newline="\n")
         staging.rename(run_dir)
@@ -233,7 +285,7 @@ def load_run(run_dir: Path) -> tuple[dict, list[dict], list[dict]]:
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     if manifest["runId"] != run_dir.name:
         raise ValueError("Manifest runId does not match the directory")
-    samples = read_rows(run_dir / "control.csv", "control-sample")
+    samples = read_rows(run_dir / "control.csv", run_schemas(manifest)[1])
     probes = read_rows(run_dir / "network.csv", "network-sample")
     validate_run(manifest, samples, probes)
     return manifest, samples, probes

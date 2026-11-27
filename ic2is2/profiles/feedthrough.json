@@ -1,0 +1,19 @@
+{
+  "id": "feedthrough-signal-check-v1",
+  "title": "Feedthrough signal check",
+  "fmuPath": "examples/reference-fmus/Feedthrough.fmu",
+  "executionInterface": "CoSimulation",
+  "durationS": 10.0,
+  "stepSizeS": 0.1,
+  "parameters": {},
+  "initialInputs": {},
+  "signals": {
+    "input": { "variable": "Float64_continuous_input", "unit": "1", "representation": "scalar" },
+    "output": { "variable": "Float64_continuous_output", "unit": "1", "representation": "scalar" }
+  },
+  "controller": {
+    "reference": 0.7, "kp": 0.25, "ki": 0.8,
+    "inputMin": 0.0, "inputMax": 1.0, "initialInput": 0.0, "direction": 1
+  },
+  "predictor": { "kind": "static-gain", "gain": 1.0 }
+}

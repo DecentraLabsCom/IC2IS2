@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ic2is2"
-version = "0.1.0"
-description = "Reproducible acquisition and analysis for the IC2IS2 control fixture"
+version = "0.2.0"
+description = "Reproducible acquisition and analysis for IC2IS2 FMU control experiments"
 requires-python = ">=3.12"
 dependencies = [
     "jsonschema>=4.26,<5",
@@ -19,7 +19,7 @@ test = ["pytest>=8,<10", "pytest-cov>=7,<8"]
 include = ["ic2is2"]
 
 [tool.setuptools.package-data]
-ic2is2 = ["schemas/*.schema.json"]
+ic2is2 = ["schemas/*.schema.json", "profiles/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "runId", "sourceKind", "status", "reservationKey", "reservationId",
+    "reservationWindow", "sessionAnchor", "experiment", "startedAt", "endedAt",
+    "model", "clock", "networkProfile", "networkMeasurement", "executorBuild", "softwareVersions"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "0.2.0" },
+    "runId": { "type": "string", "format": "uuid" },
+    "sourceKind": { "const": "SYNTHETIC_FIXTURE" },
+    "status": { "const": "COMPLETED_VALID" },
+    "reservationKey": { "type": "null" },
+    "reservationId": { "type": "null" },
+    "reservationWindow": { "type": "null" },
+    "sessionAnchor": { "type": "null" },
+    "experiment": { "type": "object" },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "endedAt": { "type": "string", "format": "date-time" },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fmuFile", "fmuSha256", "fmiVersion", "modelName", "initialOutput", "timeMode", "executionInterface"],
+      "properties": {
+        "fmuFile": { "type": "string", "minLength": 1 },
+        "fmuSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "fmiVersion": { "enum": ["2.0", "3.0"] },
+        "modelName": { "type": "string", "minLength": 1 },
+        "initialOutput": { "type": "number" },
+        "timeMode": { "const": "external" },
+        "executionInterface": { "enum": ["CoSimulation", "ModelExchange"] }
+      }
+    },
+    "clock": {
+      "const": { "model": "FMU_SECONDS", "receiver": "MONOTONIC_NS_AND_UTC", "sourceUtcAvailable": false }
+    },
+    "networkProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "linkId", "method", "delaySteps", "delayModelSeconds"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^(nominal|feedback_delay_[1-9][0-9]*_steps)$" },
+        "linkId": { "const": "plant-to-pi" },
+        "method": { "const": "model_clock_feedback_buffer" },
+        "delaySteps": { "type": "integer", "minimum": 0 },
+        "delayModelSeconds": { "type": "number", "minimum": 0 }
+      }
+    },
+    "networkMeasurement": {
+      "const": {
+        "source": "WEBSOCKET_PING_PONG",
+        "linkId": "controller-executor-loopback",
+        "measurementLayer": "WEBSOCKET_CONTROL_FRAME",
+        "measurementStatus": "AVAILABLE"
+      }
+    },
+    "executorBuild": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["imageId", "sourceCommit", "sourceDirty"],
+      "properties": {
+        "imageId": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "sourceCommit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },
+        "sourceDirty": { "type": "boolean" }
+      }
+    },
+    "softwareVersions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["executor", "fmpy", "websockets", "collector"],
+      "properties": {
+        "executor": { "type": "string", "minLength": 1 },
+        "fmpy": { "type": "string", "minLength": 1 },
+        "websockets": { "type": "string", "minLength": 1 },
+        "collector": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

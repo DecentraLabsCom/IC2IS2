@@ -1,0 +1,19 @@
+{
+  "id": "into-cps-water-tank-level-v1",
+  "title": "INTO-CPS water tank level",
+  "fmuPath": "examples/local-demos/into-cps-water-tank/linux64/singlewatertank-20sim.fmu",
+  "executionInterface": "CoSimulation",
+  "durationS": 12.0,
+  "stepSizeS": 0.05,
+  "parameters": {},
+  "initialInputs": {},
+  "signals": {
+    "input": { "variable": "valvecontrol", "unit": "1", "representation": "scalar" },
+    "output": { "variable": "level", "unit": "model level units", "representation": "scalar" }
+  },
+  "controller": {
+    "reference": 1.1, "kp": 1.2, "ki": 0.3,
+    "inputMin": 0.0, "inputMax": 1.0, "initialInput": 0.0, "direction": -1
+  },
+  "predictor": null
+}

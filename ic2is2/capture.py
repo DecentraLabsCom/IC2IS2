@@ -1,4 +1,4 @@
-"""Collect the StateSpace experiment inside the isolated Executor demo image."""
+"""Capture a configured FMU experiment inside the isolated Executor image."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,19 @@ class Measurement:
     sequence: int | None
     model_time: float
     value: float
+
+
+def select_execution_interface(experiment: dict, description: dict) -> str:
+    execution_interface = experiment.get("executionInterface", "CoSimulation")
+    capability = {
+        "CoSimulation": "supportsCoSimulation",
+        "ModelExchange": "supportsModelExchange",
+    }.get(execution_interface)
+    if capability is None:
+        raise ValueError("The experiment requires CoSimulation or ModelExchange")
+    if description.get(capability) is not True:
+        raise ValueError(f"The FMU does not declare {execution_interface} execution")
+    return execution_interface
 
 
 def utc_now() -> str:
@@ -37,88 +51,159 @@ async def measure_ping(websocket, sequence: int) -> dict:
     }
 
 
-async def capture_session(port: int, token: str, delay_steps: int) -> dict:
-    # This module is mounted in the demo image. These helpers are used by
-    # both the standalone smoke test and the instrumented experiment.
+def validate_signal(signal: dict, variables: dict, causality: str, parameters: dict) -> dict:
+    name = signal["variable"]
+    metadata = variables.get(name, {})
+    if metadata.get("causality") != causality or metadata.get("type") not in {"Real", "Float32", "Float64"}:
+        raise ValueError(f"Expected a real-valued FMU {causality} named {name!r}")
+    declared_unit = metadata.get("unit")
+    if declared_unit is not None and declared_unit != signal["unit"]:
+        raise ValueError(f"FMU variable {name!r} has unit {declared_unit!r}, expected {signal['unit']!r}")
+    dimensions = metadata.get("dimensions", [])
+    if signal["representation"] == "scalar" and not dimensions:
+        return metadata
+    if signal["representation"] == "singleton-vector" and len(dimensions) == 1:
+        dimension = dimensions[0]
+        size = dimension.get("start")
+        if size is None and "valueReference" in dimension:
+            setting = next(
+                (var for var in variables.values() if var.get("valueReference") == dimension["valueReference"]),
+                {},
+            )
+            size = parameters.get(dimension.get("variableName", setting.get("name")), setting.get("start"))
+        if not isinstance(size, bool) and size in (1, "1"):
+            return metadata
+    raise ValueError(f"FMU variable {name!r} has a shape that does not match {signal['representation']}")
+
+
+def encode_input(value: float, signal: dict) -> float | list[float]:
+    return [value] if signal["representation"] == "singleton-vector" else value
+
+
+def read_output(outputs: dict, signal: dict) -> float:
+    name = signal["variable"]
+    value = outputs.get(name)
+    if signal["representation"] == "singleton-vector":
+        if not isinstance(value, list) or len(value) != 1:
+            raise ValueError(f"Expected a singleton vector for FMU output {name!r}")
+        value = value[0]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"Expected a finite value with the configured shape for FMU output {name!r}")
+    return float(value)
+
+
+async def capture_session(
+    port: int, token: str, fmu: Path, source_name: str, experiment: dict, delay_steps: int
+) -> dict:
+    # Reuse the client, PI, and process setup from the Executor example.
     from run_demo import (
-        DEFAULT_DURATION,
-        DEFAULT_KI,
-        DEFAULT_KP,
-        DEFAULT_SETPOINT,
-        DEFAULT_STEP_SIZE,
-        REFERENCE_FMUS,
         REPO_ROOT,
-        STATE_SPACE_A,
-        STATE_SPACE_B,
-        STATE_SPACE_INITIAL_OUTPUT,
         ExecutorClient,
         PIController,
-        advance_state_space,
         connect_local_executor,
         create_session,
-        initialize_state_space,
         output_interval_seconds,
         terminate_session,
     )
 
-    duration = DEFAULT_DURATION
-    step_size = DEFAULT_STEP_SIZE
-    if not 0 <= delay_steps < math.ceil(duration / step_size):
+    duration = experiment["durationS"]
+    step_size = experiment["stepSizeS"]
+    steps = round(duration / step_size)
+    if not 0 <= delay_steps < steps:
         raise ValueError("Feedback delay must be smaller than the experiment horizon")
-
-    controller = PIController(setpoint=DEFAULT_SETPOINT, kp=DEFAULT_KP, ki=DEFAULT_KI)
-    initial = Measurement(None, 0.0, STATE_SPACE_INITIAL_OUTPUT)
-    history = deque([initial], maxlen=delay_steps + 1)
+    setup = experiment["controller"]
+    controller = PIController(
+        setpoint=setup["reference"], kp=setup["kp"], ki=setup["ki"],
+        lower=setup["inputMin"], upper=setup["inputMax"],
+        initial_input=setup["initialInput"], direction=setup["direction"],
+    )
+    input_signal = experiment["signals"]["input"]
+    output_signal = experiment["signals"]["output"]
+    input_name = input_signal["variable"]
+    output_name = output_signal["variable"]
+    parameters = experiment["parameters"]
     samples: list[dict] = []
     probes: list[dict] = []
     async with connect_local_executor(port, token) as websocket:
         client = ExecutorClient(websocket)
-        session_id = await create_session(client, "StateSpace.fmu")
+        session_id = await create_session(client, fmu.name)
         try:
             description = await client.request({"type": "model.describe"}, "model.description")
+            if description["fmiVersion"] not in ("2.0", "3.0"):
+                raise ValueError("The experiment requires an FMI 2 or 3 model")
+            execution_interface = select_execution_interface(experiment, description)
             variables = {variable["name"]: variable for variable in description["modelVariables"]}
-            for name, direction in (("u", "input"), ("y", "output")):
-                variable = variables[name]
-                if variable.get("causality") != direction or variable.get("type") != "Float64":
-                    raise ValueError(f"Unexpected StateSpace variable {name}")
-            initialized = await initialize_state_space(client, duration=duration, step_size=step_size)
+            input_metadata = validate_signal(input_signal, variables, "input", parameters)
+            validate_signal(output_signal, variables, "output", parameters)
+            declared_min = input_metadata.get("min")
+            declared_max = input_metadata.get("max")
+            if (declared_min is not None and setup["inputMin"] < declared_min) or (
+                declared_max is not None and setup["inputMax"] > declared_max
+            ):
+                raise ValueError(f"Configured input limits exceed the declared bounds of {input_name!r}")
+
+            initialized = await client.request(
+                {
+                    "type": "sim.initialize",
+                    "options": {
+                        "executionInterface": execution_interface,
+                        "timeMode": "external",
+                        "startTime": 0.0,
+                        "stopTime": duration,
+                        "stepSize": step_size,
+                        "inputs": {
+                            **experiment["initialInputs"],
+                            input_name: encode_input(setup["initialInput"], input_signal),
+                        },
+                    },
+                    "parameters": parameters,
+                },
+                "sim.state",
+            )
+            if initialized.get("executionInterface") != execution_interface:
+                raise ValueError("Executor initialized a different FMI execution interface than requested")
             interval = output_interval_seconds(initialized)
+            initial_response = await client.request(
+                {"type": "sim.getOutputs", "variables": [output_name]}, "sim.outputs"
+            )
+            initial = Measurement(None, 0.0, read_output(initial_response["values"], output_signal))
+            history = deque([initial], maxlen=delay_steps + 1)
             started_at = utc_now()
-            last_rx = None
+            last_rx = time.monotonic_ns()
             model_time = 0.0
 
-            while model_time < duration - 1e-12:
-                if len(samples) % 10 == 0:
+            for index in range(steps):
+                if index % 10 == 0:
                     probes.append(await measure_ping(websocket, len(probes) + 1))
-                if last_rx is not None:
-                    await asyncio.sleep(max(0.0, interval - (time.monotonic_ns() - last_rx) / 1e9))
+                await asyncio.sleep(max(0.0, interval - (time.monotonic_ns() - last_rx) / 1e9))
                 # At t(k) the controller sees the latest eligible output.
                 # Before the first delayed sample arrives it holds y(0).
                 feedback = history[0]
-                target_time = min(model_time + step_size, duration)
+                target_time = duration if index + 1 == steps else (index + 1) * step_size
                 command = controller.update(feedback.value, target_time - model_time)
                 sent = time.monotonic_ns()
-                response = await advance_state_space(
-                    client,
-                    model_time=model_time,
-                    target_time=target_time,
-                    step_size=step_size,
-                    control_u=command,
+                response = await client.request(
+                    {
+                        "type": "sim.advance",
+                        "currentCommunicationPoint": model_time,
+                        "targetTime": target_time,
+                        "stepSize": step_size,
+                        "inputValues": {input_name: encode_input(command, input_signal)},
+                        "outputVariables": [output_name],
+                        "maxSamples": 1,
+                    },
+                    "sim.samples",
                 )
                 last_rx = time.monotonic_ns()
                 received_at = utc_now()
                 if len(response["samples"]) != 1 or response["stepsExecuted"] != 1:
-                    raise ValueError("StateSpace must yield one sample per advance")
+                    raise ValueError("The FMU must yield one sample per advance")
                 if response["inputEventsApplied"] != 1:
                     raise ValueError("Executor did not confirm the input write")
                 sample = response["samples"][0]
                 if not math.isclose(sample["time"], target_time, rel_tol=0, abs_tol=1e-9):
-                    raise ValueError("StateSpace did not reach the requested model time")
-                output = sample["outputs"]["y"]
-                if len(output) != 1 or not math.isfinite(output[0]):
-                    raise ValueError("Expected a finite scalar output in the StateSpace vector")
-                if not samples and command > 0.0 and output[0] <= initial.value:
-                    raise ValueError("The first StateSpace sample must reflect the completed step")
+                    raise ValueError("The FMU did not reach the requested model time")
+                output = read_output(sample["outputs"], output_signal)
                 samples.append(
                     {
                         "sequence": sample["sequence"],
@@ -131,7 +216,7 @@ async def capture_session(port: int, token: str, delay_steps: int) -> dict:
                         "reference": controller.setpoint,
                         "commanded_input": command,
                         "control_input": command,
-                        "process_output": output[0],
+                        "process_output": output,
                         "feedback_sequence": feedback.sequence,
                         "feedback_model_time": feedback.model_time,
                         "feedback_output": feedback.value,
@@ -141,26 +226,24 @@ async def capture_session(port: int, token: str, delay_steps: int) -> dict:
                     }
                 )
                 model_time = sample["time"]
-                history.append(Measurement(sample["sequence"], model_time, output[0]))
+                history.append(Measurement(sample["sequence"], model_time, output))
             ended_at = utc_now()
         finally:
             await asyncio.wait_for(terminate_session(client, session_id), timeout=5)
 
-    with (REFERENCE_FMUS / "StateSpace.fmu").open("rb") as fmu:
-        fmu_hash = hashlib.file_digest(fmu, "sha256").hexdigest()
+    with fmu.open("rb") as stream:
+        fmu_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     return {
         "startedAt": started_at,
         "endedAt": ended_at,
-        "stepSizeS": step_size,
-        "durationS": duration,
-        "controller": {"reference": controller.setpoint, "kp": controller.kp, "ki": controller.ki},
+        "experiment": experiment,
         "model": {
-            "fmuFile": "StateSpace.fmu",
+            "fmuFile": source_name,
             "fmuSha256": fmu_hash,
             "fmiVersion": description["fmiVersion"],
-            "a": STATE_SPACE_A,
-            "b": STATE_SPACE_B,
+            "modelName": description["modelName"],
             "initialOutput": initial.value,
+            "executionInterface": initialized["executionInterface"],
         },
         "softwareVersions": {
             "executor": (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip(),
@@ -172,14 +255,18 @@ async def capture_session(port: int, token: str, delay_steps: int) -> dict:
     }
 
 
-async def capture_with_timeout(port: int, token: str, delay_steps: int) -> dict:
+async def capture_with_timeout(
+    port: int, token: str, fmu: Path, source_name: str, experiment: dict, delay_steps: int
+) -> dict:
     async with asyncio.timeout(45):
-        return await capture_session(port, token, delay_steps)
+        return await capture_session(port, token, fmu, source_name, experiment, delay_steps)
 
 
 if __name__ == "__main__":
     from run_demo import local_executor
 
-    with local_executor() as (listen_port, secret):
-        trace = asyncio.run(capture_with_timeout(listen_port, secret, int(sys.argv[1])))
+    source = Path("/opt/experiment/plant.fmu")
+    profile = json.loads(source.with_name("profile.json").read_text(encoding="utf-8"))
+    with local_executor(source) as (listen_port, secret):
+        trace = asyncio.run(capture_with_timeout(listen_port, secret, source, sys.argv[1], profile, int(sys.argv[2])))
     print(json.dumps(trace, allow_nan=False))

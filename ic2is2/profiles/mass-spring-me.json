@@ -1,0 +1,19 @@
+{
+  "id": "mass-spring-model-exchange-ode-v1",
+  "title": "Mass-spring oscillator (Model Exchange ODE)",
+  "fmuPath": "examples/local-demos/mass-spring-oscillator/MassSpringOscillator.fmu",
+  "executionInterface": "ModelExchange",
+  "durationS": 2.0,
+  "stepSizeS": 0.01,
+  "parameters": { "ODE_DAE_Switch": false },
+  "initialInputs": {},
+  "signals": {
+    "input": { "variable": "x_reference", "unit": "m", "representation": "scalar" },
+    "output": { "variable": "x", "unit": "m", "representation": "scalar" }
+  },
+  "controller": {
+    "reference": 0.0, "kp": 0.2, "ki": 0.0,
+    "inputMin": -1.0, "inputMax": 1.0, "initialInput": 0.0, "direction": 1
+  },
+  "predictor": null
+}

@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id", "title", "fmuPath", "durationS", "stepSizeS", "parameters", "initialInputs",
+    "signals", "controller", "predictor"
+  ],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "title": { "type": "string", "minLength": 1 },
+    "fmuPath": { "type": "string", "minLength": 1 },
+    "executionInterface": { "enum": ["CoSimulation", "ModelExchange"] },
+    "durationS": { "type": "number", "exclusiveMinimum": 0 },
+    "stepSizeS": { "type": "number", "exclusiveMinimum": 0 },
+    "parameters": { "$ref": "#/$defs/fmuValues" },
+    "initialInputs": { "$ref": "#/$defs/fmuValues" },
+    "signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output"],
+      "properties": {
+        "input": { "$ref": "#/$defs/signal" },
+        "output": { "$ref": "#/$defs/signal" }
+      }
+    },
+    "controller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reference", "kp", "ki", "inputMin", "inputMax", "initialInput", "direction"],
+      "properties": {
+        "reference": { "type": "number" },
+        "kp": { "type": "number", "minimum": 0 },
+        "ki": { "type": "number", "minimum": 0 },
+        "inputMin": { "type": "number" },
+        "inputMax": { "type": "number" },
+        "initialInput": { "type": "number" },
+        "direction": { "type": "integer", "enum": [-1, 1] }
+      }
+    },
+    "predictor": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "a", "b"],
+          "properties": {
+            "kind": { "const": "first-order" },
+            "a": { "type": "number", "maximum": 0 },
+            "b": { "type": "number" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "gain"],
+          "properties": {
+            "kind": { "const": "static-gain" },
+            "gain": { "type": "number" }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variable", "unit", "representation"],
+      "properties": {
+        "variable": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string", "minLength": 1 },
+        "representation": { "enum": ["scalar", "singleton-vector"] }
+      }
+    },
+    "fmuValues": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": ["number", "string", "boolean"] },
+          { "type": "array", "items": { "type": ["number", "string", "boolean"] } }
+        ]
+      }
+    }
+  }
+}

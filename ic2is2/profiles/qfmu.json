@@ -1,0 +1,23 @@
+{
+  "id": "qfmu-first-order-tracking-v1",
+  "title": "qFMU first-order tracking",
+  "fmuPath": "examples/local-demos/qfmu/artifacts/linux64/qFMU_LinearSystems.fmu",
+  "executionInterface": "CoSimulation",
+  "durationS": 10.0,
+  "stepSizeS": 0.1,
+  "parameters": {
+    "system_mode": 0, "state_count": 1, "input_count": 1, "output_count": 1,
+    "A_11": -1.0, "B_11": 1.0, "C_11": 1.0, "D_11": 0.0,
+    "x1_start": 0.0, "u1_signal_mode": 0
+  },
+  "initialInputs": {},
+  "signals": {
+    "input": { "variable": "u1", "unit": "1", "representation": "scalar" },
+    "output": { "variable": "y1", "unit": "1", "representation": "scalar" }
+  },
+  "controller": {
+    "reference": 1.25, "kp": 1.4, "ki": 1.0,
+    "inputMin": -2.0, "inputMax": 2.0, "initialInput": 0.0, "direction": 1
+  },
+  "predictor": { "kind": "first-order", "a": -1.0, "b": 1.0 }
+}

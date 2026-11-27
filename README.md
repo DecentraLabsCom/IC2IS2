@@ -1,69 +1,115 @@
-# IC2IS2 · fixture StateSpace
+# IC2IS2 · FMU control experiments
 
-Este proyecto registra y analiza un experimento de control sintético sobre
-FMU-Executor. El PI externo sigue una consigna de 0,6 con `Kp=1`, `Ki=0,2`,
-paso de simulación de 0,1 s y horizonte de 10 s. La planta SISO, el PI y las
-llamadas FMI se comparten con el ejemplo `digital-shadow-pi` de FMU-Executor.
+IC2IS2 captures and analyzes synthetic control experiments using FMU-Executor.
+An experiment profile selects the FMU, maps its signals, and defines the
+controller, simulation timing, and optional predictor. The same acquisition,
+verification, and reporting code runs each profile.
 
-## Ejecutar
+## Run
 
-Requiere Python 3.12 o posterior, Git, Docker con contenedores Linux y el
-checkout de FMU-Executor que contiene el ejemplo junto a este repositorio.
-Desde `IC2IS2/` se instalan una vez las dependencias del analizador.
+Install Python 3.12 or later, Git, and Docker with Linux containers. Keep a
+checkout of FMU-Executor next to this repository, with the
+`digital-shadow-pi` example that accepts a selected FMU. From `IC2IS2/`,
+install the analysis dependencies and choose a profile.
 
 ```powershell
 python -m pip install -e .
-python -m ic2is2 compare
+python -m ic2is2 profiles
+python -m ic2is2 compare --profile statespace
+python -m ic2is2 compare --profile statespace-me
+python -m ic2is2 compare --profile mass-spring-me
+python -m ic2is2 compare --profile smart-warehouse
 ```
 
-`compare` construye la imagen del ejemplo y ejecuta dos corridas con el mismo
-identificador de imagen. Deja un informe nominal, uno con retardo y una
-comparación. El retardo por defecto es de tres muestras. Para otra condición
-se puede indicar `--delay-steps`. `python -m ic2is2 run` ejecuta solo el nominal.
-La captura se hace en un contenedor aislado y el análisis se hace en el host.
+`compare` captures a nominal run and a delayed run using the same Executor
+image, FMU bytes, and experiment settings. It produces a report for each run
+and a comparison. The default delay is three model steps. Set another delay
+with `--delay-steps`. Use `python -m ic2is2 run --profile smart-warehouse` for
+a single nominal run. StateSpace is the default profile. Capture uses an
+isolated container and analysis runs on the host.
+
+## Example profiles
+
+| Profile | FMI interface | Control input | Measured output | Asset |
+| --- | --- | --- | --- | --- |
+| `statespace` | 3.0 Co-Simulation | `u[0]` | `y[0]` | Executor reference FMU |
+| `statespace-me` | 3.0 Model Exchange | `u[0]` | `y[0]` | Executor reference FMU |
+| `mass-spring-me` | 3.0 Model Exchange ODE | `x_reference` (m) | `x` (m) | Local mass-spring oscillator FMU, DAE mode disabled |
+| `smart-warehouse` | 2.0 Co-Simulation | `robotSpeed` (m/s) | `agvPosition` (m) | Executor Smart Warehouse Linux FMU |
+| `feedthrough` | 2.0 Co-Simulation | `Float64_continuous_input` | `Float64_continuous_output` | Executor reference FMU for checking signal exchange |
+| `water-tank` | 2.0 Co-Simulation | `valvecontrol` | `level` (model level units) | Local INTO-CPS demo build |
+| `qfmu` | 2.0 Co-Simulation | `u1` | `y1` | Local qFMU Linux build |
+| `qfmu-me` | 2.0 Model Exchange | `u1` | `y1` | Local qFMU Linux build |
+
+**Smart Warehouse** follows a position reference during the outbound movement
+of the vehicle. **Water Tank** uses reverse control action because opening the
+outlet lowers the level. **Feedthrough** provides an exact signal check.
+The mass-spring profile sets its FMI-LS-DAE selector to false and uses the
+standard Model Exchange ODE path.
+
+Water Tank, qFMU, and the mass-spring profile require their local demo FMUs at
+the paths shown by `profiles`. Use `--fmu` to point to an existing copy. For a
+new model, copy a bundled [profile](ic2is2/profiles/statespace.json), change its
+settings, and pass the JSON file to `--profile`. In a profile, `fmuPath` is
+relative to the Executor checkout. The [profile schema](ic2is2/schemas/experiment-profile.schema.json)
+defines the permitted fields.
+
+The adapter supports FMI 2 and 3 Co-Simulation or Model Exchange with one
+real-valued input and output, selected as scalars or one-element vectors.
+Bundled profiles declare `executionInterface`; a supplied profile without it
+defaults to Co-Simulation. The selected mode is passed to the Executor and
+recorded from its initialization response in the run manifest and report. The Executor
+integrates Model Exchange ODE models internally. It checks causality, type,
+configured shape, declared units, and available input limits against
+`model.describe`, then reads the initial output after model initialization.
+Example FMUs with no controllable input or with other execution interfaces
+require a different experiment.
+
+## Verify or regenerate reports
 
 ```powershell
 python -m ic2is2 verify <runId>
 python -m ic2is2 report <runId>
 ```
 
-`verify` comprueba el esquema, el horizonte, la continuidad de las muestras y
-los SHA-256. `report` reconstruye el informe con esos mismos datos. Ambas
-operaciones funcionan con Docker apagado. Cuando el checkout o los datos están
-en otra ubicación se puede indicar `--executor-root` o `--data-root` antes
-del subcomando.
+`verify` checks the schema, horizon, sample sequence, command bounds,
+feedback alignment, and SHA-256 hashes. `report` regenerates a report from the
+same captured data. Both commands work without Docker and can read the
+archived 0.1.0 StateSpace runs. Set `--executor-root` or `--data-root` before
+the subcommand to use another checkout or data directory.
 
-## Evidencia
+## Evidence
 
-| Ruta bajo `data/` | Contenido |
+| Path under `data/` | Contents |
 | --- | --- |
-| `raw/<runId>/manifest.json` | Esquema 0.1.0, procedencia, configuración, versión, imagen, revisión del Executor y SHA-256 de la FMU |
-| `raw/<runId>/control.csv` | Referencia, mando pedido y aplicado, salida real y muestra que recibió el PI |
-| `raw/<runId>/network.csv` | RTT por ping/pong WebSocket de loopback cada diez avances |
-| `raw/<runId>/checksums.txt` | SHA-256 de los tres archivos brutos |
-| `processed/<runId>/` | Métricas JSON, serie de residuos y sus hashes |
-| `reports/<runId>/report.html` | Informe con las curvas de la ejecución |
-| `reports/comparison-*/report.html` | Comparación de las curvas, métricas y edad de la señal |
+| `raw/<runId>/manifest.json` | Schema 0.2.0, full experiment profile, observed initial output, image ID, Executor revision, and FMU SHA-256 |
+| `raw/<runId>/control.csv` | Setpoint, requested and applied input, plant output, and the feedback sample used by the PI controller |
+| `raw/<runId>/network.csv` | WebSocket loopback ping/pong RTT, sampled every ten advances |
+| `raw/<runId>/checksums.txt` | SHA-256 hashes for the three raw files |
+| `processed/<runId>/` | JSON metrics, residual series when a predictor is configured, and their hashes |
+| `reports/<runId>/report.html` | Per-run plots and report |
+| `reports/comparison-*/report.html` | Comparison of trajectories, metrics, and sample age |
 
-El mando aplicado corresponde al `u[0]` aceptado por el Executor cuando
-`inputEventsApplied=1`. El mando se indexa por `command_model_time` y
-`y[0]` por el `model_time` al final del avance. Las señales son adimensionales.
-La recepción tiene UTC y reloj monotónico. El timestamp UTC de origen se deja
-vacío porque la muestra FMI aporta tiempo de modelo.
+The applied input is the command accepted at the FMU interface, confirmed by
+`inputEventsApplied=1`. `command_model_time` is the start of its interval.
+`model_time` is the end of the advance at which the output is sampled.
+Capture records UTC and monotonic receive times. The FMI samples use model
+time, so the source UTC timestamp is null.
 
-El perfil con retardo entrega al PI la última muestra elegible según el
-reloj de la FMU. El PI usa `y(0)` durante el arranque hasta disponer de una
-muestra elegible. La edad resultante se mide al calcular cada mando. El RTT
-de transporte se mide por separado. El tiempo total de un `sim.advance`
-incluye el viaje y el cálculo. Retardo unidireccional y pérdida de paquetes
-figuran como datos sin medición.
+The delayed profile gives the PI controller the latest feedback sample eligible
+at that FMU model time. During startup the controller uses `y(0)` until an
+eligible sample arrives. Feedback age is measured when each command is
+computed. Transport RTT is measured separately. The elapsed time for
+`sim.advance` spans the request/response round trip and the Executor's work;
+`computeMs` is recorded separately. One-way delay and packet loss are left
+unmeasured.
 
-El residuo se obtiene con la solución discreta del modelo nominal bajo
-retención del mando aplicado, alineada con cada salida de la planta.
-Los perfiles cambian la información que recibe el PI. Como el predictor
-usa la dinámica nominal y el mando confirmado, se espera un residuo cercano
-al error numérico en ambos perfiles.
+The predictor can be an exact first-order update with a held input or a
+static gain. The residual compares the prediction and output at the same
+model time. A profile with no predictor has tracking and timing metrics and
+a null residual field. Comparisons use the same profile and FMU hash so the
+trajectories and metrics have matching units and meaning.
 
-Cada corrida es `SYNTHETIC_FIXTURE`. El manifiesto deja vacíos los campos de
-reserva y ancla de sesión. El [estado del piloto](docs/pilot-lab-selection.md)
-recoge la comprobación por Gateway y qué falta para una ejecución reservada.
+Every run has `SYNTHETIC_FIXTURE` provenance. Its manifest has null reservation
+and session-anchor fields. The [pilot status](docs/pilot-lab-selection.md)
+records the Gateway preflight and the requirements for a reservation-backed run.

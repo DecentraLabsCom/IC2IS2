@@ -1,0 +1,21 @@
+{
+  "id": "statespace-model-exchange-pi-v1",
+  "title": "StateSpace Model Exchange",
+  "fmuPath": "examples/reference-fmus/StateSpace.fmu",
+  "executionInterface": "ModelExchange",
+  "durationS": 10.0,
+  "stepSizeS": 0.1,
+  "parameters": {
+    "m": 1, "n": 1, "r": 1, "A": [-0.2], "B": [0.2], "C": [1.0], "D": [0.0], "x0": [0.0]
+  },
+  "initialInputs": {},
+  "signals": {
+    "input": { "variable": "u", "unit": "1", "representation": "singleton-vector" },
+    "output": { "variable": "y", "unit": "1", "representation": "singleton-vector" }
+  },
+  "controller": {
+    "reference": 0.6, "kp": 1.0, "ki": 0.2,
+    "inputMin": 0.0, "inputMax": 1.0, "initialInput": 0.0, "direction": 1
+  },
+  "predictor": { "kind": "first-order", "a": -0.2, "b": 0.2 }
+}
