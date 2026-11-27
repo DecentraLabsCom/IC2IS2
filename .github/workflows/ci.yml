@@ -1,0 +1,231 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (Python ${{ matrix.python-version }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.12", "3.13", "3.14"]
+    steps:
+      - name: Check out IC2IS2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+
+      - name: Compile Python modules
+        run: python -m compileall -q ic2is2 tests
+
+      - name: Validate bundled profile catalog
+        run: python -m ic2is2 profiles
+
+      - name: Run tests with coverage
+        run: >-
+          python -m pytest -q
+          --cov=ic2is2
+          --cov-report=term-missing
+          --cov-report=xml:coverage.xml
+          --junitxml=junit.xml
+          --cov-fail-under=90
+
+      - name: Upload test reports
+        if: ${{ always() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-python-${{ matrix.python-version }}
+          path: |
+            coverage.xml
+            junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  quality:
+    name: Ruff static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out IC2IS2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install lint dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[lint]"
+
+      - name: Lint application and tests
+        run: python -m ruff check --output-format=github ic2is2 tests
+
+  package:
+    name: Build and install distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out IC2IS2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install package build tools
+        run: python -m pip install --requirement .github/requirements-package.txt
+
+      - name: Build source and wheel distributions
+        run: python -m build --sdist --wheel --outdir dist
+
+      - name: Validate distribution metadata
+        run: python -m twine check --strict dist/*
+
+      - name: Install wheel in an isolated environment and validate package data
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/ic2is2-wheel-venv"
+          "$RUNNER_TEMP/ic2is2-wheel-venv/bin/python" -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/ic2is2-wheel-venv/bin/python" - <<'PY'
+          import subprocess
+          import sys
+
+          from ic2is2.profiles import load_profile, profile_names
+          from ic2is2.store import schema
+
+          names = profile_names()
+          assert len(names) == 8, names
+          for name in names:
+              load_profile(name)
+          for name in (
+              "control-sample",
+              "control-sample-v2",
+              "experiment-profile",
+              "experiment-run",
+              "experiment-run-v2",
+              "network-sample",
+          ):
+              schema(name)
+          subprocess.run([sys.executable, "-m", "ic2is2", "profiles"], check=True)
+          PY
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  workflow-lint:
+    name: Validate GitHub Actions workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out IC2IS2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.x"
+
+      - name: Lint workflow syntax and expressions
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
+
+  docker-integration:
+    name: Docker integration (versioned FMUs)
+    needs: [tests, quality, package, workflow-lint]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out IC2IS2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: IC2IS2
+          persist-credentials: false
+
+      # Keep the cross-repository contract reproducible; update this pin deliberately.
+      - name: Check out the verified FMU-Executor fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: DecentraLabsCom/FMU-Executor
+          ref: e6bc673aa5feb9f8c329c85a4e00c81b15be6c1e
+          path: FMU-Executor
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: IC2IS2/pyproject.toml
+
+      - name: Install IC2IS2 runtime dependencies
+        working-directory: IC2IS2
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+
+      - name: Confirm Docker is available
+        run: docker info
+
+      - name: Run representative Co-Simulation and Model Exchange comparisons
+        working-directory: IC2IS2
+        shell: bash
+        run: |
+          for profile in statespace statespace-me feedthrough smart-warehouse; do
+            echo "Running Docker comparison for ${profile}"
+            python -m ic2is2 compare --profile "$profile"
+          done
+
+      - name: Upload synthetic integration evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-integration-evidence-${{ github.run_id }}
+          path: |
+            IC2IS2/data/raw/
+            IC2IS2/data/processed/
+            IC2IS2/data/reports/
+          if-no-files-found: warn
+          retention-days: 14

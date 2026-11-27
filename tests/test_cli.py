@@ -1,0 +1,216 @@
+import json
+import runpy
+import sys
+from argparse import Namespace
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from ic2is2 import __main__ as cli
+from ic2is2.profiles import load_profile
+
+
+def test_profiles_command_lists_and_validates_every_bundled_profile(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["ic2is2", "profiles"])
+
+    assert cli.main() == 0
+    output = capsys.readouterr().out
+    assert "statespace-me" in output
+    assert "ModelExchange" in output
+    assert "mass-spring-me" in output
+
+
+def test_verify_command_reports_valid_run(monkeypatch, tmp_path, capsys):
+    run_id = UUID("d795aa67-43b2-4adf-88f5-a66065540614")
+    monkeypatch.setattr(
+        cli,
+        "parse_args",
+        lambda: Namespace(command="verify", data_root=tmp_path, run_id=run_id),
+    )
+    monkeypatch.setattr(cli, "load_run", lambda path: ({"runId": str(run_id)}, [1, 2], [3]))
+
+    assert cli.main() == 0
+    output = capsys.readouterr().out
+    assert str(run_id) in output
+    assert "2 samples" in output
+    assert "1 probes" in output
+
+
+def test_report_command_regenerates_report(monkeypatch, tmp_path, capsys):
+    run_id = UUID("d795aa67-43b2-4adf-88f5-a66065540614")
+    report = tmp_path / "reports" / str(run_id) / "report.html"
+    monkeypatch.setattr(
+        cli,
+        "parse_args",
+        lambda: Namespace(command="report", data_root=tmp_path, run_id=run_id),
+    )
+    monkeypatch.setattr(cli, "run_report", lambda data_root, run_dir: report)
+
+    assert cli.main() == 0
+    assert str(report) in capsys.readouterr().out
+
+
+def cli_args(command, tmp_path, *, delay_steps=0):
+    return Namespace(
+        command=command,
+        data_root=tmp_path,
+        executor_root=tmp_path / "executor",
+        delay_steps=delay_steps,
+        profile="statespace",
+        fmu=None,
+    )
+
+
+def stub_capture_setup(monkeypatch, tmp_path):
+    fmu = tmp_path / "plant.fmu"
+    fmu.write_bytes(b"FMU")
+    experiment = load_profile("statespace")
+    experiment.update(durationS=1.0, stepSizeS=0.1)
+    image = {"imageId": "sha256:test", "sourceCommit": "a" * 40, "sourceDirty": False}
+    monkeypatch.setattr(cli, "load_profile", lambda name: experiment)
+    monkeypatch.setattr(cli, "resolve_fmu", lambda profile, root, override: fmu)
+    monkeypatch.setattr(cli, "build_executor", lambda root: image)
+    monkeypatch.setattr(
+        cli.shutil,
+        "copyfile",
+        lambda source, dest: Path(dest).write_bytes(Path(source).read_bytes()),
+    )
+    monkeypatch.setattr(
+        cli,
+        "write_json",
+        lambda path, value: Path(path).write_text(json.dumps(value), encoding="utf-8"),
+    )
+    return fmu, experiment, image
+
+
+def test_run_command_captures_one_run(monkeypatch, tmp_path):
+    args = cli_args("run", tmp_path)
+    fmu, experiment, image = stub_capture_setup(monkeypatch, tmp_path)
+    raw = tmp_path / "raw" / "run-id"
+    calls = []
+    fixture_contents = []
+
+    def fake_run_fixture(*values):
+        fixture_files = values[2]
+        fixture_contents.append(
+            (
+                (fixture_files / "plant.fmu").read_bytes(),
+                json.loads((fixture_files / "profile.json").read_text(encoding="utf-8")),
+            )
+        )
+        calls.append(values)
+        return raw
+
+    monkeypatch.setattr(cli, "parse_args", lambda: args)
+    monkeypatch.setattr(cli, "run_fixture", fake_run_fixture)
+
+    assert cli.main() == 0
+
+    assert len(calls) == 1
+    assert calls[0][1:] == (image, calls[0][2], fmu.name, 0)
+    assert fixture_contents == [(b"FMU", experiment)]
+    assert experiment["id"] == "statespace-pi-v1"
+
+
+def test_compare_command_runs_nominal_and_delayed_then_reports(monkeypatch, tmp_path, capsys):
+    args = cli_args("compare", tmp_path, delay_steps=2)
+    _, _, image = stub_capture_setup(monkeypatch, tmp_path)
+    nominal = tmp_path / "raw" / "nominal"
+    delayed = tmp_path / "raw" / "delayed"
+    calls = []
+    report = tmp_path / "reports" / "comparison" / "report.html"
+    monkeypatch.setattr(cli, "parse_args", lambda: args)
+    monkeypatch.setattr(cli, "run_fixture", lambda *values: calls.append(values) or (nominal if len(calls) == 1 else delayed))
+    monkeypatch.setattr(cli, "comparison_report", lambda data_root, first, second: report)
+
+    assert cli.main() == 0
+
+    assert [call[4] for call in calls] == [0, 2]
+    assert calls[0][2] == calls[1][2]
+    assert calls[0][1] == calls[1][1] == image
+    assert str(report) in capsys.readouterr().out
+
+
+def test_cli_rejects_invalid_delays_before_building_executor(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "parse_args", lambda: cli_args("compare", tmp_path, delay_steps=0))
+    monkeypatch.setattr(cli, "build_executor", lambda root: (_ for _ in ()).throw(AssertionError("built")))
+
+    with pytest.raises(ValueError, match="positive delay"):
+        cli.main()
+
+
+def test_module_entrypoint_exits_successfully(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["ic2is2", "profiles"])
+    monkeypatch.delitem(sys.modules, "ic2is2.__main__")
+
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("ic2is2.__main__", run_name="__main__")
+
+    assert exc.value.code == 0
+    assert "statespace-me" in capsys.readouterr().out
+
+
+def test_module_entrypoint_converts_runtime_errors_to_exit_one(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["ic2is2", "run", "--delay-steps", "-1"])
+    monkeypatch.delitem(sys.modules, "ic2is2.__main__")
+
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("ic2is2.__main__", run_name="__main__")
+
+    assert exc.value.code == 1
+    assert "Error: Expected a non-negative delay" in capsys.readouterr().err
+
+
+def test_build_executor_records_image_and_source_state(monkeypatch, tmp_path):
+    dockerfile = tmp_path / cli.DEMO_DOCKERFILE
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text("FROM scratch", encoding="utf-8")
+    command_results = iter(("a" * 40, "", "sha256:image"))
+    monkeypatch.setattr(cli, "command_output", lambda *command, **kwargs: next(command_results))
+
+    def fake_run(command, cwd, check):
+        iidfile = Path(command[command.index("--iidfile") + 1])
+        iidfile.write_text("sha256:build-result", encoding="utf-8")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+
+    result = cli.build_executor(tmp_path)
+
+    assert result == {"imageId": "sha256:image", "sourceCommit": "a" * 40, "sourceDirty": False}
+
+
+def test_build_executor_requires_demo_dockerfile(tmp_path):
+    with pytest.raises(ValueError, match="Missing demo Dockerfile"):
+        cli.build_executor(tmp_path)
+
+
+def test_capture_run_uses_network_isolated_container(monkeypatch, tmp_path):
+    fmu = tmp_path / "plant.fmu"
+    fmu.write_bytes(b"FMU")
+    expected = {"samples": [1]}
+    calls = []
+    monkeypatch.setattr(cli, "command_output", lambda *command, **kwargs: calls.append((command, kwargs)) or json.dumps(expected))
+
+    assert cli.capture_run("sha256:image", tmp_path, fmu.name, 2) == expected
+    command, kwargs = calls[0]
+    assert "--network" in command and command[command.index("--network") + 1] == "none"
+    assert "--pull" in command and command[command.index("--pull") + 1] == "never"
+    assert kwargs["timeout"] == 95
+
+
+def test_run_fixture_persists_capture_and_writes_report(monkeypatch, tmp_path, capsys):
+    raw = tmp_path / "raw" / "run"
+    report = tmp_path / "reports" / "run" / "report.html"
+    monkeypatch.setattr(cli, "capture_run", lambda *args: {"samples": [1, 2]})
+    monkeypatch.setattr(cli, "save_run", lambda *args, **kwargs: raw)
+    monkeypatch.setattr(cli, "run_report", lambda data_root, run_dir: report)
+
+    assert cli.run_fixture(tmp_path, {"imageId": "sha256:image"}, tmp_path, "plant.fmu", 0) == raw
+    assert "2 samples" in capsys.readouterr().out
+
+
+def test_command_output_captures_stdout():
+    result = cli.command_output(sys.executable, "-c", "print('captured')")
+
+    assert result == "captured"

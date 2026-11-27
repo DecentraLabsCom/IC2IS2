@@ -15,7 +15,6 @@ from .profiles import load_profile, profile_names, resolve_fmu
 from .report import comparison_report, run_report
 from .store import load_run, save_run, write_json
 
-
 DEMO_IMAGE_TAG = "ic2is2-executor:local"
 DEMO_DOCKERFILE = Path("examples/digital-shadow-pi/Dockerfile")
 

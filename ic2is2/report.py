@@ -12,7 +12,6 @@ from matplotlib.figure import Figure
 from .analyzer import analyze
 from .store import checksum_text, experiment_config, load_run, write_json, write_rows
 
-
 CSS = """
 body { font-family: system-ui, sans-serif; max-width: 960px; padding: 24px; margin: auto; color: #172336; }
 table { border-collapse: collapse; margin-bottom: 24px; }

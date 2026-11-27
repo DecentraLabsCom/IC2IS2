@@ -1,5 +1,8 @@
 # IC2IS2 · FMU control experiments
 
+[![CI](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/ci.yml)
+[![Dependency audit](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/dependency-audit.yml/badge.svg?branch=main)](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/dependency-audit.yml)
+
 IC2IS2 captures and analyzes synthetic control experiments using FMU-Executor.
 An experiment profile selects the FMU, maps its signals, and defines the
 controller, simulation timing, and optional predictor. The same acquisition,
@@ -27,6 +30,31 @@ and a comparison. The default delay is three model steps. Set another delay
 with `--delay-steps`. Use `python -m ic2is2 run --profile smart-warehouse` for
 a single nominal run. StateSpace is the default profile. Capture uses an
 isolated container and analysis runs on the host.
+
+## Continuous integration
+
+GitHub Actions runs the test suite on Python 3.12, 3.13, and 3.14 on Ubuntu,
+Windows, and macOS. The test job compiles the package, validates all bundled
+profiles, and enforces at least 90% statement coverage. Separate jobs lint the
+source with Ruff, build and install the source and wheel distributions, and
+validate the workflow files with actionlint.
+
+The Docker integration job captures and compares `statespace`, `statespace-me`,
+`feedthrough`, and `smart-warehouse` using the versioned FMUs and a pinned
+FMU-Executor revision. It uploads synthetic raw data, processed metrics, and
+reports as short-lived workflow artifacts. Profiles whose FMUs are local demo
+builds are schema-validated in CI; those binaries are not available in the
+Executor checkout used by the integration job. A weekly dependency audit scans
+the runtime, test, lint, and CI tool dependencies, and Dependabot checks Python
+and GitHub Actions dependencies weekly.
+
+Run the main local checks with:
+
+```powershell
+python -m pip install -e ".[test,lint]"
+python -m ruff check ic2is2 tests
+python -m pytest -q --cov=ic2is2 --cov-report=term-missing --cov-fail-under=90
+```
 
 ## Example profiles
 

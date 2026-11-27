@@ -7,7 +7,6 @@ from pathlib import Path
 
 from .store import validate_profile
 
-
 PROFILE_DIR = Path(__file__).with_name("profiles")
 
 

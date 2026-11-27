@@ -16,7 +16,6 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 
 from . import __version__
 
-
 RAW_FILES = ("manifest.json", "control.csv", "network.csv")
 SCHEMA_VERSION = "0.2.0"
 RUN_SCHEMAS = {
