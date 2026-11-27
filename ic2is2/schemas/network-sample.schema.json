@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sequence", "timestamp_utc", "monotonic_ns", "rtt_ms"],
+  "properties": {
+    "sequence": { "type": "integer", "minimum": 1 },
+    "timestamp_utc": { "type": "string", "format": "date-time" },
+    "monotonic_ns": { "type": "integer", "minimum": 0 },
+    "rtt_ms": { "type": "number", "minimum": 0 }
+  }
+}

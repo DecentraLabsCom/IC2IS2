@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sequence", "source_timestamp_utc", "received_timestamp_utc", "sent_monotonic_ns",
+    "received_monotonic_ns", "command_model_time", "model_time", "reference", "commanded_input",
+    "control_input", "process_output", "feedback_sequence", "feedback_model_time", "feedback_output",
+    "input_events_applied", "executor_compute_ms", "stop_reason"
+  ],
+  "properties": {
+    "sequence": { "type": "integer", "minimum": 1 },
+    "source_timestamp_utc": { "type": "null" },
+    "received_timestamp_utc": { "type": "string", "format": "date-time" },
+    "sent_monotonic_ns": { "type": "integer", "minimum": 0 },
+    "received_monotonic_ns": { "type": "integer", "minimum": 0 },
+    "command_model_time": { "type": "number", "minimum": 0 },
+    "model_time": { "type": "number", "exclusiveMinimum": 0 },
+    "reference": { "type": "number", "minimum": 0, "maximum": 1 },
+    "commanded_input": { "type": "number", "minimum": 0, "maximum": 1 },
+    "control_input": { "type": "number", "minimum": 0, "maximum": 1 },
+    "process_output": { "type": "number", "minimum": 0, "maximum": 1 },
+    "feedback_sequence": { "type": ["integer", "null"], "minimum": 1 },
+    "feedback_model_time": { "type": "number", "minimum": 0 },
+    "feedback_output": { "type": "number", "minimum": 0, "maximum": 1 },
+    "input_events_applied": { "type": "integer", "const": 1 },
+    "executor_compute_ms": { "type": "number", "minimum": 0 },
+    "stop_reason": { "enum": ["target_reached", "simulation_finished"], "type": "string" }
+  }
+}

@@ -1,0 +1,239 @@
+"""Validate and publish the raw evidence for one fixture execution."""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import math
+import tempfile
+from datetime import datetime, timedelta
+from functools import cache
+from pathlib import Path
+from uuid import uuid4
+
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError
+
+from . import __version__
+
+
+RAW_FILES = ("manifest.json", "control.csv", "network.csv")
+CAPTURE_METADATA = ("startedAt", "endedAt", "stepSizeS", "durationS", "controller")
+
+
+@cache
+def schema(name: str) -> Draft202012Validator:
+    schema_path = Path(__file__).with_name("schemas") / f"{name}.schema.json"
+    spec = json.loads(schema_path.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(spec)
+    return Draft202012Validator(spec, format_checker=FormatChecker())
+
+
+def validate_record(name: str, record: dict) -> None:
+    try:
+        json.dumps(record, allow_nan=False)
+    except ValueError as exc:
+        raise ValueError(f"{name} contains a non-finite number") from exc
+    try:
+        schema(name).validate(record)
+    except ValidationError as exc:
+        path = ".".join(map(str, exc.absolute_path))
+        raise ValueError(f"{name} {path}: {exc.message}") from exc
+
+
+def write_json(path: Path, value: dict) -> None:
+    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def write_rows(path: Path, columns: list[str], rows: list[dict]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def read_rows(path: Path, name: str) -> list[dict]:
+    columns = schema(name).schema["properties"]
+    rows = []
+    with path.open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != list(columns):
+            raise ValueError(f"Unexpected columns in {path.name}")
+        for line_number, row in enumerate(reader, start=2):
+            if len(row) != len(columns) or any(value is None for value in row.values()):
+                raise ValueError(f"Invalid row {line_number} in {path.name}")
+            converted = {}
+            for field, properties in columns.items():
+                value = row[field]
+                types = properties["type"]
+                if value == "" and "null" in types:
+                    converted[field] = None
+                elif "integer" in types:
+                    converted[field] = int(value)
+                elif types == "number":
+                    converted[field] = float(value)
+                else:
+                    converted[field] = value
+            rows.append(converted)
+    return rows
+
+
+def checksum_text(directory: Path, names: tuple[str, ...]) -> str:
+    lines = []
+    for name in names:
+        with (directory / name).open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        lines.append(f"{digest}  {name}\n")
+    return "".join(lines)
+
+
+def as_utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.utcoffset() != timedelta(0):
+        raise ValueError("Expected a UTC timestamp")
+    return parsed
+
+
+def check_timing(actual: float, expected: float) -> bool:
+    return math.isclose(actual, expected, abs_tol=1e-9, rel_tol=0)
+
+
+def validate_feedback(row: dict, previous: dict | None, initial_output: float) -> None:
+    expected = (
+        (None, 0.0, initial_output)
+        if previous is None
+        else (previous["sequence"], previous["model_time"], previous["process_output"])
+    )
+    observed = (row["feedback_sequence"], row["feedback_model_time"], row["feedback_output"])
+    if observed != expected:
+        raise ValueError(f"Unexpected feedback for sequence {row['sequence']}")
+
+
+def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> None:
+    validate_record("experiment-run", manifest)
+    started_at = as_utc(manifest["startedAt"])
+    ended_at = as_utc(manifest["endedAt"])
+    if ended_at < started_at:
+        raise ValueError("Execution UTC interval is inverted")
+    if not samples or not probes:
+        raise ValueError("Execution must contain control samples and RTT probes")
+
+    step = manifest["stepSizeS"]
+    duration = manifest["durationS"]
+    profile = manifest["networkProfile"]
+    delay = profile["delaySteps"]
+    expected_profile = f"feedback_delay_{delay}_steps" if delay else "nominal"
+    if delay >= len(samples) or profile["name"] != expected_profile or not check_timing(
+        profile["delayModelSeconds"], step * delay
+    ):
+        raise ValueError("Invalid feedback delay profile")
+
+    previous_time = 0.0
+    previous_sequence = None
+    previous_receive = 0
+    for index, row in enumerate(samples):
+        validate_record("control-sample", row)
+        if previous_sequence is not None and row["sequence"] != previous_sequence + 1:
+            raise ValueError(f"Non-consecutive control sequence at row {index + 1}")
+        target = min(duration, previous_time + step)
+        if not (
+            row["model_time"] > previous_time
+            and check_timing(row["command_model_time"], previous_time)
+            and check_timing(row["model_time"], target)
+        ):
+            raise ValueError(f"Inconsistent model time at sequence {row['sequence']}")
+        if not previous_receive <= row["sent_monotonic_ns"] <= row["received_monotonic_ns"]:
+            raise ValueError(f"Inconsistent monotonic timestamps at sequence {row['sequence']}")
+        if not started_at <= as_utc(row["received_timestamp_utc"]) <= ended_at:
+            raise ValueError(f"Reception outside run UTC interval at sequence {row['sequence']}")
+        if row["reference"] != manifest["controller"]["reference"]:
+            raise ValueError(f"Reference changed at sequence {row['sequence']}")
+        if row["control_input"] != row["commanded_input"]:
+            raise ValueError(f"Applied input differs from request at sequence {row['sequence']}")
+        if row["stop_reason"] == "simulation_finished" and index != len(samples) - 1:
+            raise ValueError("Simulation reported finish before the end of capture")
+        previous_index = index - 1 - delay
+        previous = samples[previous_index] if previous_index >= 0 else None
+        validate_feedback(row, previous, manifest["model"]["initialOutput"])
+        previous_time = row["model_time"]
+        previous_sequence = row["sequence"]
+        previous_receive = row["received_monotonic_ns"]
+    if not check_timing(previous_time, duration):
+        raise ValueError("Control samples do not cover the full experiment horizon")
+
+    last_probe = -1
+    for index, probe in enumerate(probes, start=1):
+        validate_record("network-sample", probe)
+        if probe["sequence"] != index or not last_probe < probe["monotonic_ns"] <= previous_receive:
+            raise ValueError("RTT probe order does not match capture")
+        if not started_at <= as_utc(probe["timestamp_utc"]) <= ended_at:
+            raise ValueError("RTT probe outside run UTC interval")
+        last_probe = probe["monotonic_ns"]
+
+
+def save_run(data_root: Path, capture: dict, image: dict, *, delay_steps: int) -> Path:
+    run_id = str(uuid4())
+    manifest = {
+        **{key: capture[key] for key in CAPTURE_METADATA},
+        "schemaVersion": __version__,
+        "runId": run_id,
+        "sourceKind": "SYNTHETIC_FIXTURE",
+        "status": "COMPLETED_VALID",
+        "reservationKey": None,
+        "reservationId": None,
+        "reservationWindow": None,
+        "sessionAnchor": None,
+        "experimentDefinition": "statespace-pi-v1",
+        "model": {**capture["model"], "timeMode": "external", "executionInterface": "CoSimulation"},
+        "signalMap": {
+            "reference": "PI setpoint",
+            "controlInput": "u[0]",
+            "processOutput": "y[0]",
+            "unit": "1",
+        },
+        "clock": {"model": "FMU_SECONDS", "receiver": "MONOTONIC_NS_AND_UTC", "sourceUtcAvailable": False},
+        "networkProfile": {
+            "name": f"feedback_delay_{delay_steps}_steps" if delay_steps else "nominal",
+            "linkId": "plant-to-pi",
+            "method": "model_clock_feedback_buffer",
+            "delaySteps": delay_steps,
+            "delayModelSeconds": delay_steps * capture["stepSizeS"],
+        },
+        "networkMeasurement": {
+            "source": "WEBSOCKET_PING_PONG",
+            "linkId": "controller-executor-loopback",
+            "measurementLayer": "WEBSOCKET_CONTROL_FRAME",
+            "measurementStatus": "AVAILABLE",
+        },
+        "executorBuild": image,
+        "softwareVersions": {**capture["softwareVersions"], "collector": __version__},
+    }
+    samples = capture["samples"]
+    probes = capture["probes"]
+    validate_run(manifest, samples, probes)
+
+    raw = data_root / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    run_dir = raw / run_id
+    with tempfile.TemporaryDirectory(prefix=".capture-", dir=raw) as temporary:
+        staging = Path(temporary) / run_id
+        staging.mkdir()
+        write_json(staging / "manifest.json", manifest)
+        write_rows(staging / "control.csv", list(schema("control-sample").schema["properties"]), samples)
+        write_rows(staging / "network.csv", list(schema("network-sample").schema["properties"]), probes)
+        (staging / "checksums.txt").write_text(checksum_text(staging, RAW_FILES), encoding="utf-8", newline="\n")
+        staging.rename(run_dir)
+    return run_dir
+
+
+def load_run(run_dir: Path) -> tuple[dict, list[dict], list[dict]]:
+    stored_checksum = (run_dir / "checksums.txt").read_text(encoding="utf-8")
+    if stored_checksum != checksum_text(run_dir, RAW_FILES):
+        raise ValueError("Raw files do not match the recorded checksums")
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    if manifest["runId"] != run_dir.name:
+        raise ValueError("Manifest runId does not match the directory")
+    samples = read_rows(run_dir / "control.csv", "control-sample")
+    probes = read_rows(run_dir / "network.csv", "network-sample")
+    validate_run(manifest, samples, probes)
+    return manifest, samples, probes
