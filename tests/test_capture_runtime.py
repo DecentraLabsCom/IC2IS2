@@ -89,17 +89,21 @@ def install_fake_executor(monkeypatch, tmp_path, behavior=None):
         terminated.append(session_id)
 
     run_demo = ModuleType("run_demo")
-    run_demo.REPO_ROOT = repo_root
-    run_demo.ExecutorClient = lambda ws: FakeExecutorClient(ws, behavior, requests)
-    run_demo.PIController = lambda **kwargs: type(
-        "FakePIController",
-        (),
-        {"setpoint": kwargs["setpoint"], "update": lambda self, feedback, dt: kwargs["initial_input"]},
-    )()
-    run_demo.connect_local_executor = connect_local_executor
-    run_demo.create_session = create_session
-    run_demo.output_interval_seconds = lambda initialized: 0.0
-    run_demo.terminate_session = terminate_session
+    run_demo.__dict__.update(
+        {
+            "REPO_ROOT": repo_root,
+            "ExecutorClient": lambda ws: FakeExecutorClient(ws, behavior, requests),
+            "PIController": lambda **kwargs: type(
+                "FakePIController",
+                (),
+                {"setpoint": kwargs["setpoint"], "update": lambda self, feedback, dt: kwargs["initial_input"]},
+            )(),
+            "connect_local_executor": connect_local_executor,
+            "create_session": create_session,
+            "output_interval_seconds": lambda initialized: 0.0,
+            "terminate_session": terminate_session,
+        }
+    )
     monkeypatch.setitem(sys.modules, "run_demo", run_demo)
     monkeypatch.setattr(capture, "version", lambda name: "17.1" if name == "websockets" else "0.3.32")
     return requests, terminated

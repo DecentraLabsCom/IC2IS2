@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib
 import json
 import math
 import sys
 import time
 from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any, AsyncContextManager, ContextManager, Protocol, cast
 
 
 @dataclass(frozen=True)
@@ -20,6 +23,32 @@ class Measurement:
     sequence: int | None
     model_time: float
     value: float
+
+
+class ExecutorClientApi(Protocol):
+    async def request(self, request: dict[str, Any], expected_type: str) -> dict[str, Any]: ...
+
+
+class PIControllerApi(Protocol):
+    setpoint: float
+
+    def update(self, feedback: float, step_size: float) -> float: ...
+
+
+class ExecutorDemoApi(Protocol):
+    REPO_ROOT: Path
+    ExecutorClient: Callable[[object], ExecutorClientApi]
+    PIController: Callable[..., PIControllerApi]
+    connect_local_executor: Callable[[int, str], AsyncContextManager[object]]
+    create_session: Callable[[ExecutorClientApi, str], Awaitable[str]]
+    output_interval_seconds: Callable[[dict[str, Any]], float]
+    terminate_session: Callable[[ExecutorClientApi, str | None], Awaitable[None]]
+    local_executor: Callable[[Path], ContextManager[tuple[int, str]]]
+
+
+def load_executor_demo() -> ExecutorDemoApi:
+    """Load the Executor example module supplied by the runtime image."""
+    return cast(ExecutorDemoApi, importlib.import_module("run_demo"))
 
 
 def select_execution_interface(experiment: dict, description: dict) -> str:
@@ -96,15 +125,7 @@ async def capture_session(
     port: int, token: str, fmu: Path, source_name: str, experiment: dict, delay_steps: int
 ) -> dict:
     # Reuse the client, PI, and process setup from the Executor example.
-    from run_demo import (
-        REPO_ROOT,
-        ExecutorClient,
-        PIController,
-        connect_local_executor,
-        create_session,
-        output_interval_seconds,
-        terminate_session,
-    )
+    demo = load_executor_demo()
 
     duration = experiment["durationS"]
     step_size = experiment["stepSizeS"]
@@ -112,7 +133,7 @@ async def capture_session(
     if not 0 <= delay_steps < steps:
         raise ValueError("Feedback delay must be smaller than the experiment horizon")
     setup = experiment["controller"]
-    controller = PIController(
+    controller = demo.PIController(
         setpoint=setup["reference"], kp=setup["kp"], ki=setup["ki"],
         lower=setup["inputMin"], upper=setup["inputMax"],
         initial_input=setup["initialInput"], direction=setup["direction"],
@@ -124,9 +145,9 @@ async def capture_session(
     parameters = experiment["parameters"]
     samples: list[dict] = []
     probes: list[dict] = []
-    async with connect_local_executor(port, token) as websocket:
-        client = ExecutorClient(websocket)
-        session_id = await create_session(client, fmu.name)
+    async with demo.connect_local_executor(port, token) as websocket:
+        client = demo.ExecutorClient(websocket)
+        session_id = await demo.create_session(client, fmu.name)
         try:
             description = await client.request({"type": "model.describe"}, "model.description")
             if description["fmiVersion"] not in ("2.0", "3.0"):
@@ -162,7 +183,7 @@ async def capture_session(
             )
             if initialized.get("executionInterface") != execution_interface:
                 raise ValueError("Executor initialized a different FMI execution interface than requested")
-            interval = output_interval_seconds(initialized)
+            interval = demo.output_interval_seconds(initialized)
             initial_response = await client.request(
                 {"type": "sim.getOutputs", "variables": [output_name]}, "sim.outputs"
             )
@@ -229,7 +250,7 @@ async def capture_session(
                 history.append(Measurement(sample["sequence"], model_time, output))
             ended_at = utc_now()
         finally:
-            await asyncio.wait_for(terminate_session(client, session_id), timeout=5)
+            await asyncio.wait_for(demo.terminate_session(client, session_id), timeout=5)
 
     with fmu.open("rb") as stream:
         fmu_hash = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -246,7 +267,7 @@ async def capture_session(
             "executionInterface": initialized["executionInterface"],
         },
         "softwareVersions": {
-            "executor": (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip(),
+            "executor": (demo.REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip(),
             "fmpy": version("FMPy"),
             "websockets": version("websockets"),
         },
@@ -263,10 +284,9 @@ async def capture_with_timeout(
 
 
 if __name__ == "__main__":
-    from run_demo import local_executor
-
+    demo = load_executor_demo()
     source = Path("/opt/experiment/plant.fmu")
     profile = json.loads(source.with_name("profile.json").read_text(encoding="utf-8"))
-    with local_executor(source) as (listen_port, secret):
+    with demo.local_executor(source) as (listen_port, secret):
         trace = asyncio.run(capture_with_timeout(listen_port, secret, source, sys.argv[1], profile, int(sys.argv[2])))
     print(json.dumps(trace, allow_nan=False))

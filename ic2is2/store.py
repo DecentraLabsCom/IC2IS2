@@ -32,6 +32,33 @@ def schema(name: str) -> Draft202012Validator:
     return Draft202012Validator(spec, format_checker=FormatChecker())
 
 
+def schema_columns(name: str) -> dict[str, frozenset[str]]:
+    document = schema(name).schema
+    if not isinstance(document, dict):
+        raise ValueError(f"Schema '{name}' must be an object")
+    properties = document.get("properties")
+    if not isinstance(properties, dict):
+        raise ValueError(f"Schema '{name}' must define object properties")
+
+    columns: dict[str, frozenset[str]] = {}
+    for field, property_schema in properties.items():
+        if not isinstance(field, str) or not isinstance(property_schema, dict):
+            raise ValueError(f"Schema '{name}' contains an invalid property definition")
+        raw_types = property_schema.get("type")
+        if isinstance(raw_types, str):
+            types = [raw_types]
+        elif isinstance(raw_types, list):
+            types = [value for value in raw_types if isinstance(value, str)]
+            if len(types) != len(raw_types):
+                raise ValueError(f"Schema '{name}' contains an invalid property type")
+        else:
+            raise ValueError(f"Schema '{name}' contains an invalid property type")
+        if not types:
+            raise ValueError(f"Schema '{name}' contains an empty property type")
+        columns[field] = frozenset(types)
+    return columns
+
+
 def validate_record(name: str, record: dict) -> None:
     try:
         json.dumps(record, allow_nan=False)
@@ -56,7 +83,7 @@ def write_rows(path: Path, columns: list[str], rows: list[dict]) -> None:
 
 
 def read_rows(path: Path, name: str) -> list[dict]:
-    columns = schema(name).schema["properties"]
+    columns = schema_columns(name)
     rows = []
     with path.open(newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
@@ -66,14 +93,13 @@ def read_rows(path: Path, name: str) -> list[dict]:
             if len(row) != len(columns) or any(value is None for value in row.values()):
                 raise ValueError(f"Invalid row {line_number} in {path.name}")
             converted = {}
-            for field, properties in columns.items():
+            for field, types in columns.items():
                 value = row[field]
-                types = properties["type"]
                 if value == "" and "null" in types:
                     converted[field] = None
                 elif "integer" in types:
                     converted[field] = int(value)
-                elif types == "number":
+                elif types == {"number"}:
                     converted[field] = float(value)
                 else:
                     converted[field] = value
@@ -270,8 +296,8 @@ def save_run(data_root: Path, capture: dict, image: dict, *, delay_steps: int) -
         staging.mkdir()
         write_json(staging / "manifest.json", manifest)
         sample_schema = run_schemas(manifest)[1]
-        write_rows(staging / "control.csv", list(schema(sample_schema).schema["properties"]), samples)
-        write_rows(staging / "network.csv", list(schema("network-sample").schema["properties"]), probes)
+        write_rows(staging / "control.csv", list(schema_columns(sample_schema)), samples)
+        write_rows(staging / "network.csv", list(schema_columns("network-sample")), probes)
         (staging / "checksums.txt").write_text(checksum_text(staging, RAW_FILES), encoding="utf-8", newline="\n")
         staging.rename(run_dir)
     return run_dir
