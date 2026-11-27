@@ -49,12 +49,13 @@ jobs:
       - name: Install the pinned audit tool
         run: python -m pip install --requirement .github/requirements-audit.txt
 
-      - name: Resolve runtime and test dependencies in an isolated environment
+      - name: Resolve runtime, test, and lint dependencies in an isolated environment
         id: target
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/ic2is2-audit-venv"
           "$RUNNER_TEMP/ic2is2-audit-venv/bin/python" -m pip install ".[test,lint]"
+          "$RUNNER_TEMP/ic2is2-audit-venv/bin/python" -m pip uninstall --yes ic2is2
           site_packages=$("$RUNNER_TEMP/ic2is2-audit-venv/bin/python" -c 'import site; print(site.getsitepackages()[0])')
           echo "site_packages=$site_packages" >> "$GITHUB_OUTPUT"
 
