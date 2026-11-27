@@ -1,5 +1,8 @@
 import json
+import os
 import runpy
+import stat
+import subprocess
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -188,15 +191,56 @@ def test_build_executor_requires_demo_dockerfile(tmp_path):
 def test_capture_run_uses_network_isolated_container(monkeypatch, tmp_path):
     fmu = tmp_path / "plant.fmu"
     fmu.write_bytes(b"FMU")
+    (tmp_path / "profile.json").write_text("{}", encoding="utf-8")
+    if os.name == "posix":
+        tmp_path.chmod(0o700)
+        fmu.chmod(0o600)
+        (tmp_path / "profile.json").chmod(0o600)
     expected = {"samples": [1]}
     calls = []
-    monkeypatch.setattr(cli, "command_output", lambda *command, **kwargs: calls.append((command, kwargs)) or json.dumps(expected))
+
+    def fake_command_output(*command, **kwargs):
+        if os.name == "posix":
+            assert stat.S_IMODE(tmp_path.stat().st_mode) & stat.S_IXOTH
+            assert stat.S_IMODE(fmu.stat().st_mode) & stat.S_IROTH
+            assert stat.S_IMODE((tmp_path / "profile.json").stat().st_mode) & stat.S_IROTH
+        calls.append((command, kwargs))
+        return json.dumps(expected)
+
+    monkeypatch.setattr(cli, "command_output", fake_command_output)
 
     assert cli.capture_run("sha256:image", tmp_path, fmu.name, 2) == expected
+    if os.name == "posix":
+        assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
+        assert stat.S_IMODE(fmu.stat().st_mode) == 0o600
+        assert stat.S_IMODE((tmp_path / "profile.json").stat().st_mode) == 0o600
     command, kwargs = calls[0]
     assert "--network" in command and command[command.index("--network") + 1] == "none"
     assert "--pull" in command and command[command.index("--pull") + 1] == "never"
     assert kwargs["timeout"] == 95
+
+
+def test_capture_run_restores_fixture_permissions_after_docker_failure(monkeypatch, tmp_path):
+    if os.name != "posix":
+        pytest.skip("POSIX file modes are only enforced on Linux and macOS")
+    fmu = tmp_path / "plant.fmu"
+    fmu.write_bytes(b"FMU")
+    (tmp_path / "profile.json").write_text("{}", encoding="utf-8")
+    tmp_path.chmod(0o700)
+    fmu.chmod(0o600)
+    (tmp_path / "profile.json").chmod(0o600)
+
+    def fail_command(*command, **kwargs):
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(cli, "command_output", fail_command)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        cli.capture_run("sha256:image", tmp_path, fmu.name, 0)
+
+    assert stat.S_IMODE(tmp_path.stat().st_mode) == 0o700
+    assert stat.S_IMODE(fmu.stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "profile.json").stat().st_mode) == 0o600
 
 
 def test_run_fixture_persists_capture_and_writes_report(monkeypatch, tmp_path, capsys):

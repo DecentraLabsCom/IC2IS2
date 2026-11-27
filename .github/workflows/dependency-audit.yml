@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   audit:
-    name: Audit runtime and test dependencies
+    name: Audit runtime, test, lint, and CI dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/ic2is2-audit-venv"
-          "$RUNNER_TEMP/ic2is2-audit-venv/bin/python" -m pip install -e ".[test,lint]"
+          "$RUNNER_TEMP/ic2is2-audit-venv/bin/python" -m pip install ".[test,lint]"
           site_packages=$("$RUNNER_TEMP/ic2is2-audit-venv/bin/python" -c 'import site; print(site.getsitepackages()[0])')
           echo "site_packages=$site_packages" >> "$GITHUB_OUTPUT"
 
@@ -62,7 +62,6 @@ jobs:
         run: >-
           pip-audit
           --path "${{ steps.target.outputs.site_packages }}"
-          --skip-editable
           --strict
           --format json
           --output pip-audit.json

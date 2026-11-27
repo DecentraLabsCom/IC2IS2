@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,14 +48,31 @@ def build_executor(executor_root: Path) -> dict:
 
 def capture_run(image_id: str, fixture_files: Path, source_name: str, delay_steps: int) -> dict:
     capture_file = Path(__file__).with_name("capture.py").resolve()
-    output = command_output(
-        "docker", "run", "--rm", "--network", "none", "--pull", "never",
-        "--mount", f"type=bind,source={capture_file},target=/opt/collect_fixture.py,readonly",
-        "--mount", f"type=bind,source={fixture_files},target=/opt/experiment,readonly",
-        "--env", "PYTHONPATH=/opt/fmu-executor/examples/digital-shadow-pi",
-        "--entrypoint", "python", image_id, "/opt/collect_fixture.py", source_name, str(delay_steps),
-        timeout=95,
-    )
+    original_directory_mode = None
+    original_file_modes = {}
+    try:
+        if os.name == "posix":
+            original_directory_mode = stat.S_IMODE(fixture_files.stat().st_mode)
+            for name in ("plant.fmu", "profile.json"):
+                path = fixture_files / name
+                if path.is_file():
+                    original_file_modes[path] = stat.S_IMODE(path.stat().st_mode)
+                    path.chmod(original_file_modes[path] | stat.S_IROTH)
+            # The image runs as uid 10001, so its process cannot traverse tempfile's 0700 dir.
+            fixture_files.chmod(original_directory_mode | stat.S_IXOTH)
+        output = command_output(
+            "docker", "run", "--rm", "--network", "none", "--pull", "never",
+            "--mount", f"type=bind,source={capture_file},target=/opt/collect_fixture.py,readonly",
+            "--mount", f"type=bind,source={fixture_files},target=/opt/experiment,readonly",
+            "--env", "PYTHONPATH=/opt/fmu-executor/examples/digital-shadow-pi",
+            "--entrypoint", "python", image_id, "/opt/collect_fixture.py", source_name, str(delay_steps),
+            timeout=95,
+        )
+    finally:
+        if original_directory_mode is not None:
+            fixture_files.chmod(original_directory_mode)
+            for path, mode in original_file_modes.items():
+                path.chmod(mode)
     return json.loads(output)
 
 
