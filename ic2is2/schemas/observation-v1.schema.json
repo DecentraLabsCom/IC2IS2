@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IC2IS2 observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "providerId", "subject", "source", "origin",
+    "domain", "sourceTime", "receivedAt", "quality", "data"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "providerId": { "$ref": "#/$defs/identifier" },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": { "enum": ["asset", "station", "gateway", "link", "service", "provider"] },
+        "id": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "streamId", "epochId", "sequence"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "streamId": { "$ref": "#/$defs/identifier" },
+        "epochId": { "$ref": "#/$defs/identifier" },
+        "sequence": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      }
+    },
+    "origin": { "enum": ["physical", "simulated", "infrastructure", "synthetic"] },
+    "domain": { "enum": ["process", "network", "access", "runtime"] },
+    "sourceTime": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["basis", "clockId", "at"],
+          "properties": {
+            "basis": { "const": "utc" },
+            "clockId": { "$ref": "#/$defs/identifier" },
+            "at": { "$ref": "#/$defs/utc" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["basis", "clockId", "seconds"],
+          "properties": {
+            "basis": { "const": "model" },
+            "clockId": { "$ref": "#/$defs/identifier" },
+            "seconds": { "type": "number" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["basis", "clockId", "nanoseconds"],
+          "properties": {
+            "basis": { "const": "monotonic" },
+            "clockId": { "$ref": "#/$defs/identifier" },
+            "nanoseconds": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,19})(?![\\s\\S])" }
+          }
+        }
+      ]
+    },
+    "receivedAt": { "$ref": "#/$defs/utc" },
+    "quality": { "enum": ["good", "uncertain", "bad"] },
+    "data": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name", "value", "unit"],
+          "properties": {
+            "kind": { "const": "measurement" },
+            "name": { "$ref": "#/$defs/identifier" },
+            "value": {
+              "oneOf": [
+                { "type": ["number", "boolean"] },
+                { "type": "array", "minItems": 1, "items": { "type": "number" } }
+              ]
+            },
+            "unit": { "type": "string", "minLength": 1, "maxLength": 32 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name"],
+          "properties": {
+            "kind": { "const": "event" },
+            "name": { "$ref": "#/$defs/identifier" },
+            "reasonCode": { "$ref": "#/$defs/identifier" }
+          }
+        }
+      ]
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "runId": { "type": "string", "format": "uuid" },
+        "sessionRef": { "$ref": "#/$defs/identifier" },
+        "reservationRef": { "$ref": "#/$defs/identifier" }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(?![\\s\\S])"
+    },
+    "utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|\\+00:00)$"
+    }
+  }
+}

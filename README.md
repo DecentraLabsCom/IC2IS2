@@ -1,17 +1,36 @@
-# IC2IS2 · FMU control experiments
+# IC2IS2
 
 [![CI](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/ci.yml)
 [![Dependency audit](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/dependency-audit.yml/badge.svg?branch=main)](https://github.com/DecentraLabsCom/IC2IS2/actions/workflows/dependency-audit.yml)
 
-IC2IS2 captures and analyzes synthetic control experiments using FMU-Executor.
-An experiment profile selects the FMU, maps its signals, and defines the
-controller, simulation timing, and optional predictor. The same acquisition,
-verification, and reporting code runs each profile.
+IC2IS2 brings together process measurements, model-based residuals, and
+communications evidence for fault diagnosis, cybersecurity monitoring, and
+quality of service (QoS). The [project architecture](docs/architecture.md)
+defines continuous observation with a provider identity, controlled
+experiments with authorized access, and offline replay.
 
-## Run
+The current package provides a shared observation format and a local
+verifier, plus capture and reporting for FMU control experiments. Continuous
+collection from provider sources and case-specific validation are the next
+implementation increments.
 
-Install Python 3.12 or later, Git, and Docker with Linux containers. Keep a
-FMU-Executor checkout next to this repository; it must contain the commit
+## Observation records
+
+The [observation contract](docs/observations.md) covers measurements and
+events from equipment, network links, and access services. Records identify
+the provider, observed subject, source stream, time, and data quality.
+Experiment, session, and reservation references are optional. Install
+Python 3.12 or later and run the local schema verifier on a JSON Lines file.
+
+```powershell
+python -m pip install -e .
+python -m ic2is2 verify-observations observations.jsonl
+```
+
+## FMU experiments
+
+For local fixture capture, install Git and Docker with Linux containers. Keep
+an FMU-Executor checkout next to this repository. It must contain the commit
 recorded in [`SOURCE.lock.json`](ic2is2/fmu-executor/SOURCE.lock.json). By
 default, IC2IS2 verifies that lock and builds its fixture image from an archive
 of that exact commit, regardless of edits in the checkout. From `IC2IS2/`,
@@ -41,6 +60,47 @@ upstream OCI image digest in that lock: they identify different images. Local
 demo FMUs that are not part of the pinned release can be supplied with
 `--fmu`; building from a checkout containing those FMUs is another reason to
 use `--use-local-executor-source`.
+
+### Reservation-backed Gateway capture
+
+This experiment path uses the PKCE device flow in the Marketplace checkout.
+It requires a Marketplace deployment that serves `POST /api/ic2is2/device`,
+an active reservation, and a provider policy that permits the experiment's
+initialization parameters, input writes, and output reads.
+
+The `run --target gateway` path requests the `gateway_fmu_session` capability,
+shows the verification URL and short code, and polls
+`POST /api/ic2is2/device/token` for the one-use Gateway grant. Marketplace
+verifies the resource type and uses the same capability as the grant type.
+In the authenticated Marketplace browser, open the reserved FMU before entering
+the code and approving it; this supplies Marketplace's same-reservation FMU
+context. IC2IS2 then connects directly to the `gatewayWsUrl` over WSS and sends
+the ticket only in its first `session.create` message. The ticket stays in
+process memory and is omitted from logs and run artifacts. IC2IS2 may run on a
+local workstation or a remote worker with outbound HTTPS to Marketplace and
+outbound WSS to Gateway; it does not need to join the Gateway's private network.
+For this target the Marketplace reservation selects the served FMU; the profile
+supplies the signal map, parameters, controller and timing, while `fmuPath` is
+used only by fixture capture.
+
+Set the Marketplace origin, lab ID, and reservation key in the environment (or
+pass the equivalent command-line options):
+
+```powershell
+$env:IC2IS2_MARKETPLACE_URL = "https://decentralabs-marketplace.app"
+$env:IC2IS2_LAB_ID = "42"
+$env:IC2IS2_RESERVATION_KEY = "<reservation-key>"
+python -m ic2is2 run --target gateway --profile statespace
+```
+
+Gateway captures use schema 0.4.0 with `RESERVATION_BACKED_GATEWAY`
+provenance. They record the reservation key, an SHA-256 hash of the observed
+Gateway session ID, and the client-to-Gateway WebSocket ping/pong measurements.
+The Gateway does not expose the FMU file hash or Executor revision through this
+contract, so those fields remain explicitly unavailable. The manifest does not
+claim an on-chain session-start anchor, reservation ID, or reservation window;
+those still require the provider's authorized audit evidence. A completed and
+schema-valid capture is not by itself a `DECENTRALABS_VALIDATED` pilot result.
 
 ## Continuous integration
 
@@ -125,9 +185,9 @@ the subcommand to use another checkout or data directory.
 
 | Path under `data/` | Contents |
 | --- | --- |
-| `raw/<runId>/manifest.json` | Schema 0.3.0, full experiment profile, observed initial output, custom fixture image ID, FMU-Executor release lock and source match, and FMU SHA-256 |
+| `raw/<runId>/manifest.json` | Schema 0.4.0, full experiment profile, observed initial output, source-specific provenance, and FMU-Executor lock/image evidence for fixture runs |
 | `raw/<runId>/control.csv` | Setpoint, requested and applied input, plant output, and the feedback sample used by the PI controller |
-| `raw/<runId>/network.csv` | WebSocket loopback ping/pong RTT, sampled every ten advances |
+| `raw/<runId>/network.csv` | WebSocket ping/pong RTT for the recorded link, sampled every ten advances |
 | `raw/<runId>/checksums.txt` | SHA-256 hashes for the three raw files |
 | `processed/<runId>/` | JSON metrics, residual series when a predictor is configured, and their hashes |
 | `reports/<runId>/report.html` | Per-run plots and report |
@@ -153,9 +213,10 @@ model time. A profile with no predictor has tracking and timing metrics and
 a null residual field. Comparisons use the same profile and FMU hash so the
 trajectories and metrics have matching units and meaning.
 
-Every run has `SYNTHETIC_FIXTURE` provenance. Its manifest has null reservation
-and session-anchor fields. The [pilot status](docs/pilot-lab-selection.md)
-records the Gateway preflight and the requirements for a reservation-backed run.
+Fixture runs retain `SYNTHETIC_FIXTURE` provenance and null reservation and
+session-anchor fields. Gateway runs have `RESERVATION_BACKED_GATEWAY`
+provenance. The [pilot status](docs/pilot-lab-selection.md) records what remains
+before a reservation-backed result can be considered validated.
 
 ## License
 

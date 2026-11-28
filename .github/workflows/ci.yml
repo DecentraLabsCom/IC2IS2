@@ -129,7 +129,7 @@ jobs:
 
           from ic2is2.profiles import load_profile, profile_names
           from ic2is2.executor_lock import load_source_lock
-          from ic2is2.store import schema
+          from ic2is2.evidence import schema
 
           release_lock = load_source_lock()
           assert release_lock["commit"]
@@ -144,7 +144,9 @@ jobs:
               "experiment-run",
               "experiment-run-v2",
               "experiment-run-v3",
+              "experiment-run-v4",
               "network-sample",
+              "observation-v1",
           ):
               schema(name)
           subprocess.run([sys.executable, "-m", "ic2is2", "profiles"], check=True)

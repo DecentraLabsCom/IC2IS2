@@ -1,4 +1,4 @@
-"""Validate and publish the raw evidence for one fixture execution."""
+"""Validate and publish the evidence for an IC2IS2 experiment."""
 
 from __future__ import annotations
 
@@ -7,31 +7,21 @@ import hashlib
 import json
 import math
 import tempfile
-from datetime import datetime, timedelta
-from functools import cache
 from pathlib import Path
 from uuid import uuid4
 
-from jsonschema import Draft202012Validator, FormatChecker, ValidationError
-
 from . import __version__
+from .evidence import as_utc, schema, validate_record
 
 RAW_FILES = ("manifest.json", "control.csv", "network.csv")
-SCHEMA_VERSION = "0.3.0"
+SCHEMA_VERSION = "0.4.0"
 RUN_SCHEMAS = {
     "0.1.0": ("experiment-run", "control-sample"),
     "0.2.0": ("experiment-run-v2", "control-sample-v2"),
-    SCHEMA_VERSION: ("experiment-run-v3", "control-sample-v2"),
+    "0.3.0": ("experiment-run-v3", "control-sample-v2"),
+    SCHEMA_VERSION: ("experiment-run-v4", "control-sample-v2"),
 }
-EXPERIMENT_SCHEMA_VERSIONS = frozenset({"0.2.0", SCHEMA_VERSION})
-
-
-@cache
-def schema(name: str) -> Draft202012Validator:
-    schema_path = Path(__file__).with_name("schemas") / f"{name}.schema.json"
-    spec = json.loads(schema_path.read_text(encoding="utf-8"))
-    Draft202012Validator.check_schema(spec)
-    return Draft202012Validator(spec, format_checker=FormatChecker())
+EXPERIMENT_SCHEMA_VERSIONS = frozenset({"0.2.0", "0.3.0", SCHEMA_VERSION})
 
 
 def schema_columns(name: str) -> dict[str, frozenset[str]]:
@@ -59,18 +49,6 @@ def schema_columns(name: str) -> dict[str, frozenset[str]]:
             raise ValueError(f"Schema '{name}' contains an empty property type")
         columns[field] = frozenset(types)
     return columns
-
-
-def validate_record(name: str, record: dict) -> None:
-    try:
-        json.dumps(record, allow_nan=False)
-    except ValueError as exc:
-        raise ValueError(f"{name} contains a non-finite number") from exc
-    try:
-        schema(name).validate(record)
-    except ValidationError as exc:
-        path = ".".join(map(str, exc.absolute_path))
-        raise ValueError(f"{name} {path}: {exc.message}") from exc
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -116,13 +94,6 @@ def checksum_text(directory: Path, names: tuple[str, ...]) -> str:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         lines.append(f"{digest}  {name}\n")
     return "".join(lines)
-
-
-def as_utc(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if parsed.utcoffset() != timedelta(0):
-        raise ValueError("Expected a UTC timestamp")
-    return parsed
 
 
 def check_timing(actual: float, expected: float) -> bool:
@@ -185,7 +156,10 @@ def validate_feedback(row: dict, previous: dict | None, initial_output: float) -
 def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> None:
     manifest_schema, sample_schema = run_schemas(manifest)
     validate_record(manifest_schema, manifest)
-    if manifest["schemaVersion"] == SCHEMA_VERSION:
+    if manifest["schemaVersion"] == "0.3.0" or (
+        manifest["schemaVersion"] == SCHEMA_VERSION
+        and manifest["sourceKind"] == "SYNTHETIC_FIXTURE"
+    ):
         executor_build = manifest["executorBuild"]
         release_lock = executor_build["releaseLock"]
         image = release_lock["containerImage"]
@@ -267,19 +241,25 @@ def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> Non
         last_probe = probe["monotonic_ns"]
 
 
-def save_run(data_root: Path, capture: dict, image: dict, *, delay_steps: int) -> Path:
+def save_run(
+    data_root: Path, capture: dict, image: dict | None, *, delay_steps: int
+) -> Path:
     run_id = str(uuid4())
+    source_kind = capture.get("sourceKind", "SYNTHETIC_FIXTURE")
+    executor_build = capture.get("executorBuild", image)
+    if not isinstance(executor_build, dict):
+        raise ValueError("Capture does not include Executor build or Gateway deployment metadata")
     manifest = {
         "startedAt": capture["startedAt"],
         "endedAt": capture["endedAt"],
         "schemaVersion": SCHEMA_VERSION,
         "runId": run_id,
-        "sourceKind": "SYNTHETIC_FIXTURE",
+        "sourceKind": source_kind,
         "status": "COMPLETED_VALID",
-        "reservationKey": None,
+        "reservationKey": capture.get("reservationKey"),
         "reservationId": None,
         "reservationWindow": None,
-        "sessionAnchor": None,
+        "sessionAnchor": capture.get("sessionAnchor"),
         "experiment": capture["experiment"],
         "model": {**capture["model"], "timeMode": "external"},
         "clock": {"model": "FMU_SECONDS", "receiver": "MONOTONIC_NS_AND_UTC", "sourceUtcAvailable": False},
@@ -292,11 +272,15 @@ def save_run(data_root: Path, capture: dict, image: dict, *, delay_steps: int) -
         },
         "networkMeasurement": {
             "source": "WEBSOCKET_PING_PONG",
-            "linkId": "controller-executor-loopback",
+            "linkId": (
+                "ic2is2-to-gateway"
+                if source_kind == "RESERVATION_BACKED_GATEWAY"
+                else "controller-executor-loopback"
+            ),
             "measurementLayer": "WEBSOCKET_CONTROL_FRAME",
             "measurementStatus": "AVAILABLE",
         },
-        "executorBuild": image,
+        "executorBuild": executor_build,
         "softwareVersions": {**capture["softwareVersions"], "collector": __version__},
     }
     samples = capture["samples"]

@@ -103,7 +103,7 @@ def run_report(data_root: Path, raw: Path) -> Path:
     metadata = [
         ("Run", run_id),
         ("Experiment", experiment["id"]),
-        ("FMU", manifest["model"]["fmuFile"]),
+        ("FMU", manifest["model"].get("fmuFile") or "Provider-managed FMU"),
         ("FMI version", manifest["model"]["fmiVersion"]),
         ("FMI interface", manifest["model"]["executionInterface"]),
         ("Input", f"{experiment['signals']['input']['variable']} ({experiment['signals']['input']['unit']})"),
@@ -114,9 +114,23 @@ def run_report(data_root: Path, raw: Path) -> Path:
         ("Configured feedback delay (model seconds)", display_value(profile["delayModelSeconds"])),
         ("Predictor", experiment["predictor"]["kind"] if experiment["predictor"] else "Unavailable"),
         ("Validated samples", metrics["sampleCount"]),
-        ("FMU SHA-256", manifest["model"]["fmuSha256"]),
-        ("Executor revision", manifest["executorBuild"]["sourceCommit"]),
-        ("Versions", ", ".join(f"{key} {value}" for key, value in manifest["softwareVersions"].items())),
+        (
+            "FMU SHA-256",
+            manifest["model"].get("fmuSha256") or "Not exposed by the Gateway",
+        ),
+        (
+            "Executor revision",
+            manifest["executorBuild"].get("sourceCommit")
+            or manifest["executorBuild"].get("reportedRevision")
+            or "Not exposed by the provider",
+        ),
+        (
+            "Versions",
+            ", ".join(
+                f"{key} {value if value is not None else 'not reported'}"
+                for key, value in manifest["softwareVersions"].items()
+            ),
+        ),
     ]
     executor_build = manifest["executorBuild"]
     if "releaseLock" in executor_build:
@@ -131,6 +145,13 @@ def run_report(data_root: Path, raw: Path) -> Path:
                 ("Pinned OCI image", release_lock["containerImage"]["reference"]),
             ]
         )
+    if manifest["sessionAnchor"] is not None:
+        metadata.append(
+            (
+                "Observed Gateway session ID SHA-256",
+                manifest["sessionAnchor"]["gatewaySessionIdSha256"],
+            )
+        )
     metric_rows = [
         (category, name, display_value(value))
         for category in ("control", "residual", "network")
@@ -138,7 +159,8 @@ def run_report(data_root: Path, raw: Path) -> Path:
     ]
     content = f"""
 {table(("Field", "Value"), metadata)}
-<p>The feedback delay uses model time. RTT comes from WebSocket ping/pong probes over the loopback link.
+<p>The feedback delay uses model time. RTT comes from WebSocket ping/pong probes over
+{escape(manifest['networkMeasurement']['linkId'])}.
 The elapsed advance time includes the request, computation, and response.</p>
 <img src="series.png" alt="Setpoint, output, applied input, and measured RTT">
 <h2>Metrics</h2>{table(("Category", "Metric", "Value"), metric_rows)}

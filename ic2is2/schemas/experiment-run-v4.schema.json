@@ -1,0 +1,486 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "sourceKind",
+    "status",
+    "reservationKey",
+    "reservationId",
+    "reservationWindow",
+    "sessionAnchor",
+    "experiment",
+    "startedAt",
+    "endedAt",
+    "model",
+    "clock",
+    "networkProfile",
+    "networkMeasurement",
+    "executorBuild",
+    "softwareVersions"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.4.0"
+    },
+    "runId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "sourceKind": {
+      "enum": [
+        "SYNTHETIC_FIXTURE",
+        "RESERVATION_BACKED_GATEWAY"
+      ]
+    },
+    "status": {
+      "const": "COMPLETED_VALID"
+    },
+    "reservationKey": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "reservationId": {
+      "type": "null"
+    },
+    "reservationWindow": {
+      "type": "null"
+    },
+    "sessionAnchor": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gatewaySessionIdSha256",
+            "observedAt"
+          ],
+          "properties": {
+            "gatewaySessionIdSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "observedAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        }
+      ]
+    },
+    "experiment": {
+      "type": "object"
+    },
+    "startedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "endedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fmuFile",
+        "fmuSha256",
+        "fmiVersion",
+        "modelName",
+        "initialOutput",
+        "timeMode",
+        "executionInterface"
+      ],
+      "properties": {
+        "fmuFile": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "fmuSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "fmiVersion": {
+          "enum": [
+            "2.0",
+            "3.0"
+          ]
+        },
+        "modelName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "initialOutput": {
+          "type": "number"
+        },
+        "timeMode": {
+          "const": "external"
+        },
+        "executionInterface": {
+          "enum": [
+            "CoSimulation",
+            "ModelExchange"
+          ]
+        }
+      }
+    },
+    "clock": {
+      "const": {
+        "model": "FMU_SECONDS",
+        "receiver": "MONOTONIC_NS_AND_UTC",
+        "sourceUtcAvailable": false
+      }
+    },
+    "networkProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "linkId",
+        "method",
+        "delaySteps",
+        "delayModelSeconds"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^(nominal|feedback_delay_[1-9][0-9]*_steps)$"
+        },
+        "linkId": {
+          "const": "plant-to-pi"
+        },
+        "method": {
+          "const": "model_clock_feedback_buffer"
+        },
+        "delaySteps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delayModelSeconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "networkMeasurement": {
+      "oneOf": [
+        {
+          "const": {
+            "source": "WEBSOCKET_PING_PONG",
+            "linkId": "controller-executor-loopback",
+            "measurementLayer": "WEBSOCKET_CONTROL_FRAME",
+            "measurementStatus": "AVAILABLE"
+          }
+        },
+        {
+          "const": {
+            "source": "WEBSOCKET_PING_PONG",
+            "linkId": "ic2is2-to-gateway",
+            "measurementLayer": "WEBSOCKET_CONTROL_FRAME",
+            "measurementStatus": "AVAILABLE"
+          }
+        }
+      ]
+    },
+    "executorBuild": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "imageId",
+            "sourceCommit",
+            "sourceDirty",
+            "sourceLockMatched",
+            "releaseLock"
+          ],
+          "properties": {
+            "imageId": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$"
+            },
+            "sourceDirty": {
+              "type": "boolean"
+            },
+            "sourceLockMatched": {
+              "type": "boolean"
+            },
+            "releaseLock": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "schemaVersion",
+                "repository",
+                "version",
+                "runtimeDownloads",
+                "commit",
+                "sourceTree",
+                "runtimePayload",
+                "containerImage"
+              ],
+              "properties": {
+                "schemaVersion": {
+                  "const": 1
+                },
+                "repository": {
+                  "const": "DecentraLabsCom/FMU-Executor"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                },
+                "runtimeDownloads": {
+                  "const": false
+                },
+                "commit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "sourceTree": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "format",
+                    "sha256"
+                  ],
+                  "properties": {
+                    "format": {
+                      "const": "git-ls-tree-manifest-v1"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  }
+                },
+                "runtimePayload": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "format",
+                    "sha256"
+                  ],
+                  "properties": {
+                    "format": {
+                      "const": "sha256-path-manifest-v1"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  }
+                },
+                "containerImage": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "repository",
+                    "reference",
+                    "digest"
+                  ],
+                  "properties": {
+                    "repository": {
+                      "const": "ghcr.io/decentralabscom/fmu-executor"
+                    },
+                    "reference": {
+                      "type": "string",
+                      "pattern": "^ghcr\\.io/decentralabscom/fmu-executor:\\d+\\.\\d+\\.\\d+@sha256:[a-f0-9]{64}$"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "deployment",
+            "reportedExecutorVersion",
+            "reportedRevision"
+          ],
+          "properties": {
+            "deployment": {
+              "const": "PROVIDER_GATEWAY"
+            },
+            "reportedExecutorVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reportedRevision": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "softwareVersions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "executor",
+        "fmpy",
+        "websockets",
+        "collector"
+      ],
+      "properties": {
+        "executor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "fmpy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "websockets": {
+          "type": "string",
+          "minLength": 1
+        },
+        "collector": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "sourceKind": {
+            "const": "SYNTHETIC_FIXTURE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reservationKey": {
+            "type": "null"
+          },
+          "sessionAnchor": {
+            "type": "null"
+          },
+          "model": {
+            "properties": {
+              "fmuFile": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fmuSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          },
+          "networkMeasurement": {
+            "const": {
+              "source": "WEBSOCKET_PING_PONG",
+              "linkId": "controller-executor-loopback",
+              "measurementLayer": "WEBSOCKET_CONTROL_FRAME",
+              "measurementStatus": "AVAILABLE"
+            }
+          },
+          "softwareVersions": {
+            "properties": {
+              "executor": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fmpy": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "sourceKind": {
+            "const": "RESERVATION_BACKED_GATEWAY"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reservationKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sessionAnchor": {
+            "type": "object",
+            "required": [
+              "gatewaySessionIdSha256",
+              "observedAt"
+            ]
+          },
+          "model": {
+            "properties": {
+              "fmuFile": {
+                "type": "null"
+              },
+              "fmuSha256": {
+                "type": "null"
+              }
+            }
+          },
+          "networkMeasurement": {
+            "const": {
+              "source": "WEBSOCKET_PING_PONG",
+              "linkId": "ic2is2-to-gateway",
+              "measurementLayer": "WEBSOCKET_CONTROL_FRAME",
+              "measurementStatus": "AVAILABLE"
+            }
+          },
+          "softwareVersions": {
+            "properties": {
+              "executor": {
+                "type": "null"
+              },
+              "fmpy": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

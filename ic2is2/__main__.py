@@ -1,8 +1,9 @@
-"""Run the local control fixture or rebuild reports from saved evidence."""
+"""Run FMU experiments, validate observations or rebuild experiment reports."""
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import shutil
@@ -10,11 +11,16 @@ import stat
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import UUID
 
+from . import __version__
+from .capture import capture_connected_session, utc_now
+from .evidence import read_observations
 from .executor_lock import export_build_context, load_source_lock, verify_source_lock
+from .gateway import connect_gateway
+from .marketplace import authorize_gateway_session
 from .profiles import load_profile, profile_names, resolve_fmu
 from .report import comparison_report, run_report
 from .store import load_run, save_run, write_json
@@ -108,6 +114,7 @@ def capture_run(image_id: str, fixture_files: Path, source_name: str, delay_step
             "--mount", f"type=bind,source={capture_file},target=/opt/collect_fixture.py,readonly",
             "--mount", f"type=bind,source={fixture_files},target=/opt/experiment,readonly",
             "--env", "PYTHONPATH=/opt/fmu-executor/examples/digital-shadow-pi",
+            "--env", f"IC2IS2_VERSION={__version__}",
             "--entrypoint", "python", image_id, "/opt/collect_fixture.py", source_name, str(delay_steps),
             timeout=95,
         )
@@ -129,13 +136,76 @@ def run_fixture(
     return raw
 
 
+async def capture_gateway(
+    grant: dict, experiment: dict, delay_steps: int
+) -> dict:
+    async with connect_gateway(grant) as (websocket, client):
+        await client.create_session(grant)
+        session_anchor = {
+            "gatewaySessionIdSha256": client.session_id_sha256,
+            "observedAt": utc_now(),
+        }
+        try:
+            capture = await capture_connected_session(
+                websocket,
+                client,
+                experiment,
+                delay_steps,
+                fmu_path=None,
+                fmu_file=None,
+                executor_version=None,
+                fmpy_version=None,
+                reservation_key=grant["reservationKey"],
+                session_anchor=session_anchor,
+            )
+            await asyncio.wait_for(client.terminate_session(), timeout=5)
+            return capture
+        except (Exception, asyncio.CancelledError):
+            with suppress(Exception):
+                await asyncio.wait_for(client.terminate_session(), timeout=5)
+            raise
+
+
+def run_gateway(data_root: Path, experiment: dict, delay_steps: int, args) -> Path:
+    def show_approval(verification_uri: str, user_code: str, expires_in: int) -> None:
+        print("Approve this IC2IS2 session in an authenticated Marketplace browser.")
+        print("Open the reserved FMU in that browser first so Marketplace can bind the reservation.")
+        print(f"Verification page: {verification_uri}")
+        print(f"One-time code: {user_code}")
+        print(f"The code expires in {expires_in} seconds.", flush=True)
+
+    grant = authorize_gateway_session(
+        args.marketplace_url,
+        args.lab_id,
+        args.reservation_key,
+        on_verification=show_approval,
+    )
+    print("Authorization approved. Connecting to the provider Gateway WSS endpoint.", flush=True)
+    try:
+        capture = asyncio.run(
+            asyncio.wait_for(capture_gateway(grant, experiment, delay_steps), timeout=120)
+        )
+    finally:
+        # The one-use capability is never written to the run directory or printed.
+        grant.pop("sessionTicket", None)
+
+    raw = save_run(data_root, capture, None, delay_steps=delay_steps)
+    report = run_report(data_root, raw)
+    print(f"Run {raw.name} · {len(capture['samples'])} samples · {report}", flush=True)
+    return raw
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, default=Path("data"))
     parser.add_argument("--executor-root", type=Path, default=Path("../FMU-Executor"))
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Capture and report one execution")
+    run.add_argument("--target", choices=("fixture", "gateway"), default="fixture")
     run.add_argument("--delay-steps", type=int, default=0)
+    run.add_argument("--marketplace-url", default=os.environ.get("IC2IS2_MARKETPLACE_URL"))
+    run.add_argument("--lab-id", default=os.environ.get("IC2IS2_LAB_ID"))
+    run.add_argument("--reservation-key", default=os.environ.get("IC2IS2_RESERVATION_KEY"))
     compare = commands.add_parser("compare", help="Capture and compare nominal and delayed executions")
     compare.add_argument("--delay-steps", type=int, default=3)
     for command in (run, compare):
@@ -151,11 +221,22 @@ def parse_args() -> argparse.Namespace:
     report.add_argument("run_id", type=UUID)
     verify = commands.add_parser("verify", help="Validate the raw run without starting Docker")
     verify.add_argument("run_id", type=UUID)
+    observations = commands.add_parser(
+        "verify-observations", help="Validate a UTF-8 JSON Lines file of observations"
+    )
+    observations.add_argument("path", type=Path)
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    if args.command == "verify-observations":
+        with args.path.open("rb") as stream:
+            count = sum(1 for _ in read_observations(stream))
+        if not count:
+            raise ValueError("The file contains no observations")
+        print(f"{count} observations match the schema")
+        return 0
     data_root = args.data_root.resolve()
     if args.command == "profiles":
         for name in profile_names():
@@ -176,6 +257,16 @@ def main() -> int:
     experiment = load_profile(args.profile)
     if args.delay_steps >= round(experiment["durationS"] / experiment["stepSizeS"]):
         raise ValueError("Feedback delay must be smaller than the experiment horizon")
+    if args.command == "run" and args.target == "gateway":
+        if not args.marketplace_url or not args.lab_id or not args.reservation_key:
+            raise ValueError(
+                "Gateway capture requires --marketplace-url, --lab-id and --reservation-key "
+                "(or their IC2IS2_* environment variables)"
+            )
+        if args.fmu is not None or args.use_local_executor_source:
+            raise ValueError("--fmu and --use-local-executor-source apply only to fixture capture")
+        run_gateway(data_root, experiment, args.delay_steps, args)
+        return 0
     with executor_source(
         args.executor_root,
         experiment["fmuPath"],
@@ -200,6 +291,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

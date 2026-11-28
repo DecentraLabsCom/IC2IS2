@@ -7,6 +7,11 @@ simple signal map. The PI controller supplies the setpoint, the plant consumes
 `u[0]`, and the Executor returns `y[0]` with simulation time and sequence.
 All three signals are dimensionless.
 
+This pilot is a controlled QoS experiment on an authorized simulated lab.
+The [project architecture](architecture.md) also defines continuous
+observation of provider equipment and infrastructure under a service identity
+whose lifecycle is independent of bookings.
+
 ## Local preflight
 
 The following observations were recorded during the local preflight on
@@ -55,19 +60,30 @@ initialization parameters, writes to `u`, and reads from `y`. An active
 reservation window must be available. For a Lite deployment, identify the
 authority from `ISSUER` and the reservation.
 
-1. Obtain Marketplace's temporary grant for the authorized reservation. Use
-   its WSS URL and ticket to open the session. Keep the ticket in memory during
-   the run.
-2. Call `model.describe`, initialize the model, and capture a nominal run
-   with the reference, confirmed input, output, sequence numbers, and
-   timestamps. Close the session through the normal flow.
+1. Set `IC2IS2_MARKETPLACE_URL`, `IC2IS2_LAB_ID` and
+   `IC2IS2_RESERVATION_KEY`, then run
+   `python -m ic2is2 run --target gateway --profile statespace`. IC2IS2 starts
+   the PKCE device authorization and prints its verification URL and user
+   code. In the authenticated Marketplace browser, open the reserved FMU,
+   enter the code and approve the matching reservation. IC2IS2 polls the
+   one-use exchange and keeps the returned WSS ticket in memory.
+2. The client connects to the `gatewayWsUrl` returned by Marketplace, sends
+   the ticket in `session.create`, calls `model.describe`, initializes the
+   model, records a nominal run, and terminates the session. Its schema 0.4.0
+   manifest records `RESERVATION_BACKED_GATEWAY`, the reservation key, the
+   client-to-Gateway RTT probes, and a hash of the observed Gateway session
+   ID. It does not persist the session ticket.
 3. Obtain the provider's authorized audit extract. Correlate `runId`,
-   `reservationKey`, the generation when available, and the observed session.
-   Record the observed time and session hash. Pseudonymize reservation
-   references in shared reports.
+   `reservationKey`, the generation when available, and the Gateway session
+   hash. The current connection grant does not expose `reservationId`, the
+   reservation window, the FMU file hash, or the Executor revision; keep these
+   unknown until the provider supplies authorized evidence. Pseudonymize
+   reservation references in shared reports.
 
 Set the `DECENTRALABS_VALIDATED` label only after a reservation-backed session
-completes and its session anchor is observed. Local schema 0.3.0 covers
-`SYNTHETIC_FIXTURE` capture with the selected experiment profile.
+completes and the provider's audit evidence confirms its session anchor. Schema
+0.4.0 distinguishes `SYNTHETIC_FIXTURE` from `RESERVATION_BACKED_GATEWAY`.
+The Gateway adapter is implemented, but this pilot remains `PILOT_PENDING`
+until a live reservation run and audit correlation succeed.
 Reservation-backed acquisition uses the Gateway
 flow documented in the [FMU session contract](https://github.com/DecentraLabsCom/Lab-Gateway/blob/16219de7e9c2697d03efe1e83705fe834caa5b4b/docs/fmi-fmu-support.md).

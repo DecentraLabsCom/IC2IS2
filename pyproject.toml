@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ic2is2"
 version = "0.3.0"
-description = "Reproducible acquisition and analysis for IC2IS2 FMU control experiments"
+description = "Evidence and analysis for IC2IS2 cyber-physical systems and FMU experiments"
 readme = "README.md"
 license = "GPL-3.0-only"
 license-files = ["LICENSE.txt"]
@@ -13,6 +13,7 @@ requires-python = ">=3.12"
 dependencies = [
     "jsonschema>=4.26,<5",
     "matplotlib>=3.10,<4",
+    "websockets>=17.1,<18",
 ]
 
 [project.optional-dependencies]

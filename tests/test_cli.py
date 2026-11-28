@@ -61,6 +61,7 @@ def cli_args(command, tmp_path, *, delay_steps=0):
         command=command,
         data_root=tmp_path,
         executor_root=tmp_path / "executor",
+        target="fixture",
         delay_steps=delay_steps,
         profile="statespace",
         fmu=None,
