@@ -7,6 +7,7 @@ import pytest
 
 from ic2is2.analyzer import analyze
 from ic2is2.capture import select_execution_interface, validate_signal
+from ic2is2.executor_lock import load_source_lock
 from ic2is2.profiles import load_profile
 from ic2is2.report import comparison_report, run_report
 from ic2is2.store import load_run, save_run, validate_profile
@@ -29,7 +30,7 @@ def capture():
             "initialOutput": 0.0,
             "executionInterface": "CoSimulation",
         },
-        "softwareVersions": {"executor": "0.3.10", "fmpy": "0.3.32", "websockets": "17.1"},
+        "softwareVersions": {"executor": "0.3.11", "fmpy": "0.3.32", "websockets": "17.1"},
         "samples": [
             {
                 "sequence": index + 1,
@@ -61,7 +62,13 @@ def capture():
 
 @pytest.fixture
 def image_identity():
-    return {"imageId": "sha256:" + "b" * 64, "sourceCommit": "c" * 40, "sourceDirty": False}
+    return {
+        "imageId": "sha256:" + "b" * 64,
+        "sourceCommit": "c" * 40,
+        "sourceDirty": False,
+        "sourceLockMatched": False,
+        "releaseLock": load_source_lock(),
+    }
 
 
 def test_nominal_run_is_self_contained(tmp_path, capture, image_identity):

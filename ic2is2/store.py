@@ -17,11 +17,13 @@ from jsonschema import Draft202012Validator, FormatChecker, ValidationError
 from . import __version__
 
 RAW_FILES = ("manifest.json", "control.csv", "network.csv")
-SCHEMA_VERSION = "0.2.0"
+SCHEMA_VERSION = "0.3.0"
 RUN_SCHEMAS = {
     "0.1.0": ("experiment-run", "control-sample"),
-    SCHEMA_VERSION: ("experiment-run-v2", "control-sample-v2"),
+    "0.2.0": ("experiment-run-v2", "control-sample-v2"),
+    SCHEMA_VERSION: ("experiment-run-v3", "control-sample-v2"),
 }
+EXPERIMENT_SCHEMA_VERSIONS = frozenset({"0.2.0", SCHEMA_VERSION})
 
 
 @cache
@@ -144,7 +146,7 @@ def validate_profile(profile: dict) -> None:
 
 def experiment_config(manifest: dict) -> dict:
     """Read an experiment from an archived or current manifest."""
-    if manifest["schemaVersion"] == SCHEMA_VERSION:
+    if manifest["schemaVersion"] in EXPERIMENT_SCHEMA_VERSIONS:
         return manifest["experiment"]
     model = manifest["model"]
     mapping = manifest["signalMap"]
@@ -183,8 +185,21 @@ def validate_feedback(row: dict, previous: dict | None, initial_output: float) -
 def validate_run(manifest: dict, samples: list[dict], probes: list[dict]) -> None:
     manifest_schema, sample_schema = run_schemas(manifest)
     validate_record(manifest_schema, manifest)
-    experiment = experiment_config(manifest)
     if manifest["schemaVersion"] == SCHEMA_VERSION:
+        executor_build = manifest["executorBuild"]
+        release_lock = executor_build["releaseLock"]
+        image = release_lock["containerImage"]
+        expected_reference = (
+            f"{image['repository']}:{release_lock['version']}@{image['digest']}"
+        )
+        if image["reference"] != expected_reference:
+            raise ValueError("FMU-Executor release lock has an inconsistent container reference")
+        if executor_build["sourceLockMatched"] and (
+            executor_build["sourceDirty"] or executor_build["sourceCommit"] != release_lock["commit"]
+        ):
+            raise ValueError("Executor source cannot match the release lock when dirty or at another commit")
+    experiment = experiment_config(manifest)
+    if manifest["schemaVersion"] in EXPERIMENT_SCHEMA_VERSIONS:
         validate_profile(experiment)
     expected_interface = experiment.get("executionInterface", "CoSimulation")
     if manifest["model"]["executionInterface"] != expected_interface:

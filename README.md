@@ -11,8 +11,10 @@ verification, and reporting code runs each profile.
 ## Run
 
 Install Python 3.12 or later, Git, and Docker with Linux containers. Keep a
-checkout of FMU-Executor next to this repository, with the
-`digital-shadow-pi` example that accepts a selected FMU. From `IC2IS2/`,
+FMU-Executor checkout next to this repository; it must contain the commit
+recorded in [`SOURCE.lock.json`](ic2is2/fmu-executor/SOURCE.lock.json). By
+default, IC2IS2 verifies that lock and builds its fixture image from an archive
+of that exact commit, regardless of edits in the checkout. From `IC2IS2/`,
 install the analysis dependencies and choose a profile.
 
 ```powershell
@@ -20,16 +22,25 @@ python -m pip install -e .
 python -m ic2is2 profiles
 python -m ic2is2 compare --profile statespace
 python -m ic2is2 compare --profile statespace-me
-python -m ic2is2 compare --profile mass-spring-me
+python -m ic2is2 compare --profile mass-spring-me --use-local-executor-source
 python -m ic2is2 compare --profile smart-warehouse
 ```
 
-`compare` captures a nominal run and a delayed run using the same Executor
+`compare` captures a nominal run and a delayed run using the same fixture
 image, FMU bytes, and experiment settings. It produces a report for each run
 and a comparison. The default delay is three model steps. Set another delay
 with `--delay-steps`. Use `python -m ic2is2 run --profile smart-warehouse` for
 a single nominal run. StateSpace is the default profile. Capture uses an
 isolated container and analysis runs on the host.
+
+Use `--use-local-executor-source` on `run` or `compare` to deliberately build
+from the current Executor working tree. Runs then record its commit, dirty
+state, whether it exactly matches the canonical release lock, and the complete
+release lock. The fixture's Docker image ID is recorded separately from the
+upstream OCI image digest in that lock: they identify different images. Local
+demo FMUs that are not part of the pinned release can be supplied with
+`--fmu`; building from a checkout containing those FMUs is another reason to
+use `--use-local-executor-source`.
 
 ## Continuous integration
 
@@ -39,9 +50,10 @@ profiles, and enforces at least 90% statement coverage. Separate jobs lint the
 source with Ruff, build and install the source and wheel distributions, and
 validate the workflow files with actionlint.
 
-The Docker integration job captures and compares `statespace`, `statespace-me`,
-`feedthrough`, and `smart-warehouse` using the versioned FMUs and a pinned
-FMU-Executor revision. It uploads synthetic raw data, processed metrics, and
+The Docker integration job reads its FMU-Executor checkout commit from the
+canonical source lock and captures and compares `statespace`, `statespace-me`,
+`feedthrough`, and `smart-warehouse` using the versioned FMUs. It uploads
+synthetic raw data, processed metrics, and
 reports as short-lived workflow artifacts. Profiles whose FMUs are local demo
 builds are schema-validated in CI; those binaries are not available in the
 Executor checkout used by the integration job. A weekly dependency audit scans
@@ -76,10 +88,13 @@ The mass-spring profile sets its FMI-LS-DAE selector to false and uses the
 standard Model Exchange ODE path.
 
 Water Tank, qFMU, and the mass-spring profile require their local demo FMUs at
-the paths shown by `profiles`. Use `--fmu` to point to an existing copy. For a
-new model, copy a bundled [profile](ic2is2/profiles/statespace.json), change its
-settings, and pass the JSON file to `--profile`. In a profile, `fmuPath` is
-relative to the Executor checkout. The [profile schema](ic2is2/schemas/experiment-profile.schema.json)
+the paths shown by `profiles`. The default pinned release archive does not
+include those local demo builds. Use `--fmu` to point to an existing copy, or
+use `--use-local-executor-source` when the selected FMU is in the current
+Executor checkout. For a new model, copy a bundled
+[profile](ic2is2/profiles/statespace.json), change its settings, and pass the
+JSON file to `--profile`. In a profile, `fmuPath` is relative to the Executor
+source tree. The [profile schema](ic2is2/schemas/experiment-profile.schema.json)
 defines the permitted fields.
 
 The adapter supports FMI 2 and 3 Co-Simulation or Model Exchange with one
@@ -110,7 +125,7 @@ the subcommand to use another checkout or data directory.
 
 | Path under `data/` | Contents |
 | --- | --- |
-| `raw/<runId>/manifest.json` | Schema 0.2.0, full experiment profile, observed initial output, image ID, Executor revision, and FMU SHA-256 |
+| `raw/<runId>/manifest.json` | Schema 0.3.0, full experiment profile, observed initial output, custom fixture image ID, FMU-Executor release lock and source match, and FMU SHA-256 |
 | `raw/<runId>/control.csv` | Setpoint, requested and applied input, plant output, and the feedback sample used by the PI controller |
 | `raw/<runId>/network.csv` | WebSocket loopback ping/pong RTT, sampled every ten advances |
 | `raw/<runId>/checksums.txt` | SHA-256 hashes for the three raw files |

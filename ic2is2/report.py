@@ -118,6 +118,19 @@ def run_report(data_root: Path, raw: Path) -> Path:
         ("Executor revision", manifest["executorBuild"]["sourceCommit"]),
         ("Versions", ", ".join(f"{key} {value}" for key, value in manifest["softwareVersions"].items())),
     ]
+    executor_build = manifest["executorBuild"]
+    if "releaseLock" in executor_build:
+        release_lock = executor_build["releaseLock"]
+        metadata.extend(
+            [
+                ("FMU-Executor release", release_lock["version"]),
+                ("Release lock commit", release_lock["commit"]),
+                ("Source lock matched", str(executor_build["sourceLockMatched"]).lower()),
+                ("Executor source dirty", str(executor_build["sourceDirty"]).lower()),
+                ("Custom fixture image ID", executor_build["imageId"]),
+                ("Pinned OCI image", release_lock["containerImage"]["reference"]),
+            ]
+        )
     metric_rows = [
         (category, name, display_value(value))
         for category in ("control", "residual", "network")

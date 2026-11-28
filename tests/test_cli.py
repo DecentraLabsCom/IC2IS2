@@ -5,12 +5,14 @@ import stat
 import subprocess
 import sys
 from argparse import Namespace
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 
 from ic2is2 import __main__ as cli
+from ic2is2.executor_lock import load_source_lock
 from ic2is2.profiles import load_profile
 
 
@@ -62,6 +64,7 @@ def cli_args(command, tmp_path, *, delay_steps=0):
         delay_steps=delay_steps,
         profile="statespace",
         fmu=None,
+        use_local_executor_source=False,
     )
 
 
@@ -70,10 +73,21 @@ def stub_capture_setup(monkeypatch, tmp_path):
     fmu.write_bytes(b"FMU")
     experiment = load_profile("statespace")
     experiment.update(durationS=1.0, stepSizeS=0.1)
-    image = {"imageId": "sha256:test", "sourceCommit": "a" * 40, "sourceDirty": False}
+    image = {
+        "imageId": "sha256:" + "b" * 64,
+        "sourceCommit": "a" * 40,
+        "sourceDirty": False,
+        "sourceLockMatched": False,
+        "releaseLock": load_source_lock(),
+    }
     monkeypatch.setattr(cli, "load_profile", lambda name: experiment)
     monkeypatch.setattr(cli, "resolve_fmu", lambda profile, root, override: fmu)
-    monkeypatch.setattr(cli, "build_executor", lambda root: image)
+    monkeypatch.setattr(cli, "executor_source", lambda root, fmu_path, **kwargs: nullcontext((
+        root,
+        load_source_lock(),
+        {"sourceCommit": "a" * 40, "sourceDirty": False, "sourceLockMatched": False},
+    )))
+    monkeypatch.setattr(cli, "build_executor", lambda root, **kwargs: image)
     monkeypatch.setattr(
         cli.shutil,
         "copyfile",
@@ -180,7 +194,13 @@ def test_build_executor_records_image_and_source_state(monkeypatch, tmp_path):
 
     result = cli.build_executor(tmp_path)
 
-    assert result == {"imageId": "sha256:image", "sourceCommit": "a" * 40, "sourceDirty": False}
+    assert result == {
+        "imageId": "sha256:image",
+        "sourceCommit": "a" * 40,
+        "sourceDirty": False,
+        "sourceLockMatched": False,
+        "releaseLock": load_source_lock(),
+    }
 
 
 def test_build_executor_requires_demo_dockerfile(tmp_path):

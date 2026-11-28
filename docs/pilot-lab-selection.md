@@ -36,6 +36,10 @@ records the source-tree and runtime-payload hashes and pins the OCI image to
 The Lab Gateway and Windows/Linux Lab Station repositories now consume that
 same lock; Gateway's digest pin applies to its local-development Executor
 profile. Station package artifacts keep their own checksums and signatures.
+IC2IS2 now reads this canonical lock too. Its default fixture build exports the
+locked source commit, and each run records both the complete release lock and
+the custom fixture image ID. The OCI digest identifies the upstream published
+image; the per-run image ID identifies the local fixture image built for capture.
 
 This repository alignment does not establish which revision the published
 State Space laboratory currently serves. Confirm its effective backend,
@@ -63,7 +67,7 @@ authority from `ISSUER` and the reservation.
    references in shared reports.
 
 Set the `DECENTRALABS_VALIDATED` label only after a reservation-backed session
-completes and its session anchor is observed. Local schema 0.2.0 covers
+completes and its session anchor is observed. Local schema 0.3.0 covers
 `SYNTHETIC_FIXTURE` capture with the selected experiment profile.
 Reservation-backed acquisition uses the Gateway
 flow documented in the [FMU session contract](https://github.com/DecentraLabsCom/Lab-Gateway/blob/16219de7e9c2697d03efe1e83705fe834caa5b4b/docs/fmi-fmu-support.md).

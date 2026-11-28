@@ -128,8 +128,11 @@ jobs:
           import sys
 
           from ic2is2.profiles import load_profile, profile_names
+          from ic2is2.executor_lock import load_source_lock
           from ic2is2.store import schema
 
+          release_lock = load_source_lock()
+          assert release_lock["commit"]
           names = profile_names()
           assert len(names) == 8, names
           for name in names:
@@ -140,6 +143,7 @@ jobs:
               "experiment-profile",
               "experiment-run",
               "experiment-run-v2",
+              "experiment-run-v3",
               "network-sample",
           ):
               schema(name)
@@ -185,12 +189,28 @@ jobs:
           path: IC2IS2
           persist-credentials: false
 
-      # Keep the cross-repository contract reproducible; update this pin deliberately.
-      - name: Check out the verified FMU-Executor fixture
+      - name: Read pinned FMU-Executor commit from the release lock
+        id: executor-lock
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          with open("IC2IS2/ic2is2/fmu-executor/SOURCE.lock.json", encoding="utf-8") as stream:
+              commit = json.load(stream)["commit"]
+          if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+              raise SystemExit("SOURCE.lock.json must contain a full lowercase Git commit SHA")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+              stream.write(f"commit={commit}\n")
+          PY
+
+      - name: Check out the FMU-Executor commit from SOURCE.lock.json
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DecentraLabsCom/FMU-Executor
-          ref: e6bc673aa5feb9f8c329c85a4e00c81b15be6c1e
+          ref: ${{ steps.executor-lock.outputs.commit }}
           path: FMU-Executor
           persist-credentials: false
 

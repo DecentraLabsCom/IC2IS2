@@ -10,9 +10,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
+from .executor_lock import export_build_context, load_source_lock, verify_source_lock
 from .profiles import load_profile, profile_names, resolve_fmu
 from .report import comparison_report, run_report
 from .store import load_run, save_run, write_json
@@ -25,13 +27,54 @@ def command_output(*command: str, cwd: Path | None = None, timeout: float = 20) 
     return subprocess.check_output(command, cwd=cwd, encoding="utf-8", timeout=timeout).strip()
 
 
-def build_executor(executor_root: Path) -> dict:
+def source_provenance(executor_root: Path, release_lock: dict) -> dict:
+    commit = command_output("git", "rev-parse", "HEAD", cwd=executor_root)
+    status = command_output("git", "status", "--porcelain", "--untracked-files=all", cwd=executor_root)
+    dirty = bool(status)
+    lock_matched = commit == release_lock["commit"] and not dirty
+    if lock_matched:
+        verify_source_lock(executor_root, release_lock)
+    return {
+        "sourceCommit": commit,
+        "sourceDirty": dirty,
+        "sourceLockMatched": lock_matched,
+    }
+
+
+@contextmanager
+def executor_source(
+    executor_root: Path,
+    profile_fmu_path: str,
+    *,
+    external_fmu: bool,
+    use_local_source: bool,
+):
+    """Yield a lock-pinned build tree by default, or the explicit mutable local checkout."""
+    executor_root = executor_root.resolve()
+    release_lock = load_source_lock()
+    if use_local_source:
+        yield executor_root, release_lock, source_provenance(executor_root, release_lock)
+        return
+
+    verify_source_lock(executor_root, release_lock)
+    with tempfile.TemporaryDirectory(prefix="ic2is2-build-") as directory:
+        build_root = Path(directory)
+        additional_paths = () if external_fmu else (profile_fmu_path,)
+        export_build_context(executor_root, release_lock, build_root, additional_paths)
+        yield build_root, release_lock, {
+            "sourceCommit": release_lock["commit"],
+            "sourceDirty": False,
+            "sourceLockMatched": True,
+        }
+
+
+def build_executor(executor_root: Path, *, release_lock: dict | None = None, provenance: dict | None = None) -> dict:
     executor_root = executor_root.resolve()
     if not (executor_root / DEMO_DOCKERFILE).is_file():
         raise ValueError(f"Missing demo Dockerfile in {executor_root}")
-    commit = command_output("git", "rev-parse", "HEAD", cwd=executor_root)
-    status = command_output("git", "status", "--porcelain", cwd=executor_root)
-    with tempfile.TemporaryDirectory(prefix="ic2is2-build-") as directory:
+    release_lock = release_lock or load_source_lock()
+    provenance = provenance or source_provenance(executor_root, release_lock)
+    with tempfile.TemporaryDirectory(prefix="ic2is2-build-image-") as directory:
         iid = Path(directory) / "image-id"
         subprocess.run(
             [
@@ -43,7 +86,7 @@ def build_executor(executor_root: Path) -> dict:
         )
         image_ref = iid.read_text(encoding="utf-8").strip()
     image_id = command_output("docker", "image", "inspect", "--format", "{{.Id}}", image_ref)
-    return {"imageId": image_id, "sourceCommit": commit, "sourceDirty": bool(status)}
+    return {"imageId": image_id, **provenance, "releaseLock": release_lock}
 
 
 def capture_run(image_id: str, fixture_files: Path, source_name: str, delay_steps: int) -> dict:
@@ -98,6 +141,11 @@ def parse_args() -> argparse.Namespace:
     for command in (run, compare):
         command.add_argument("--profile", default="statespace", help="Bundled profile name or JSON file")
         command.add_argument("--fmu", type=Path, help="Override the FMU path from the profile")
+        command.add_argument(
+            "--use-local-executor-source",
+            action="store_true",
+            help="Build from the current Executor checkout instead of the pinned release source",
+        )
     commands.add_parser("profiles", help="List the bundled experiment profiles")
     report = commands.add_parser("report", help="Regenerate a report from the raw run directory")
     report.add_argument("run_id", type=UUID)
@@ -128,17 +176,23 @@ def main() -> int:
     experiment = load_profile(args.profile)
     if args.delay_steps >= round(experiment["durationS"] / experiment["stepSizeS"]):
         raise ValueError("Feedback delay must be smaller than the experiment horizon")
-    fmu = resolve_fmu(experiment, args.executor_root, args.fmu)
-    image = build_executor(args.executor_root)
-    with tempfile.TemporaryDirectory(prefix="ic2is2-fmu-") as directory:
-        fixture_files = Path(directory)
-        shutil.copyfile(fmu, fixture_files / "plant.fmu")
-        write_json(fixture_files / "profile.json", experiment)
-        if args.command == "run":
-            run_fixture(data_root, image, fixture_files, fmu.name, args.delay_steps)
-            return 0
-        nominal = run_fixture(data_root, image, fixture_files, fmu.name, 0)
-        delayed = run_fixture(data_root, image, fixture_files, fmu.name, args.delay_steps)
+    with executor_source(
+        args.executor_root,
+        experiment["fmuPath"],
+        external_fmu=args.fmu is not None,
+        use_local_source=args.use_local_executor_source,
+    ) as (source_root, release_lock, provenance):
+        fmu = resolve_fmu(experiment, source_root, args.fmu)
+        image = build_executor(source_root, release_lock=release_lock, provenance=provenance)
+        with tempfile.TemporaryDirectory(prefix="ic2is2-fmu-") as directory:
+            fixture_files = Path(directory)
+            shutil.copyfile(fmu, fixture_files / "plant.fmu")
+            write_json(fixture_files / "profile.json", experiment)
+            if args.command == "run":
+                run_fixture(data_root, image, fixture_files, fmu.name, args.delay_steps)
+                return 0
+            nominal = run_fixture(data_root, image, fixture_files, fmu.name, 0)
+            delayed = run_fixture(data_root, image, fixture_files, fmu.name, args.delay_steps)
     print(f"Comparison · {comparison_report(data_root, nominal, delayed)}")
     return 0
 

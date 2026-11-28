@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ic2is2"
-version = "0.2.0"
+version = "0.3.0"
 description = "Reproducible acquisition and analysis for IC2IS2 FMU control experiments"
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -27,7 +27,7 @@ include = ["ic2is2"]
 namespaces = false
 
 [tool.setuptools.package-data]
-ic2is2 = ["schemas/*.schema.json", "profiles/*.json"]
+ic2is2 = ["schemas/*.schema.json", "profiles/*.json", "fmu-executor/SOURCE.lock.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
