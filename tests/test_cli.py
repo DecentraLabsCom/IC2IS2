@@ -208,6 +208,60 @@ def test_build_executor_requires_demo_dockerfile(tmp_path):
         cli.build_executor(tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("external_fmu", "expected_paths"),
+    [(False, ("examples/profile.fmu",)), (True, ())],
+)
+def test_executor_source_exports_the_pinned_context(monkeypatch, tmp_path, external_fmu, expected_paths):
+    lock = load_source_lock()
+    provenance = {
+        "sourceCommit": lock["commit"],
+        "sourceDirty": False,
+        "sourceLockMatched": True,
+    }
+    calls = {}
+    monkeypatch.setattr(cli, "load_source_lock", lambda: lock)
+    monkeypatch.setattr(cli, "verify_source_lock", lambda root, release_lock: calls.update(verified=root))
+    monkeypatch.setattr(
+        cli,
+        "export_build_context",
+        lambda root, release_lock, destination, additional_paths: calls.update(
+            exported=(root, release_lock, destination, additional_paths)
+        ),
+    )
+
+    with cli.executor_source(
+        tmp_path,
+        "examples/profile.fmu",
+        external_fmu=external_fmu,
+        use_local_source=False,
+    ) as (source_root, actual_lock, actual_provenance):
+        assert source_root == calls["exported"][2]
+        assert source_root.is_dir()
+        assert actual_lock is lock
+        assert actual_provenance == provenance
+
+    assert calls["verified"] == tmp_path.resolve()
+    assert calls["exported"][3] == expected_paths
+
+
+def test_executor_source_uses_local_checkout_only_when_requested(monkeypatch, tmp_path):
+    lock = load_source_lock()
+    provenance = {"sourceCommit": "a" * 40, "sourceDirty": True, "sourceLockMatched": False}
+    monkeypatch.setattr(cli, "load_source_lock", lambda: lock)
+    monkeypatch.setattr(cli, "source_provenance", lambda root, release_lock: provenance)
+
+    with cli.executor_source(
+        tmp_path,
+        "examples/profile.fmu",
+        external_fmu=False,
+        use_local_source=True,
+    ) as (source_root, actual_lock, actual_provenance):
+        assert source_root == tmp_path.resolve()
+        assert actual_lock is lock
+        assert actual_provenance == provenance
+
+
 def test_capture_run_uses_network_isolated_container(monkeypatch, tmp_path):
     fmu = tmp_path / "plant.fmu"
     fmu.write_bytes(b"FMU")
