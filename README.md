@@ -141,3 +141,8 @@ trajectories and metrics have matching units and meaning.
 Every run has `SYNTHETIC_FIXTURE` provenance. Its manifest has null reservation
 and session-anchor fields. The [pilot status](docs/pilot-lab-selection.md)
 records the Gateway preflight and the requirements for a reservation-backed run.
+
+## License
+
+IC2IS2 is distributed under the GNU General Public License, version 3. See
+[LICENSE.txt](LICENSE.txt).
