@@ -125,7 +125,7 @@ def export_build_context(
     additional_paths: tuple[str, ...] = (),
 ) -> None:
     """Export build inputs from the lock commit, independent of worktree edits."""
-    paths = list(BUILD_CONTEXT_PATHS)
+    paths: list[str] = list(BUILD_CONTEXT_PATHS)
     for value in additional_paths:
         relative = PurePosixPath(value)
         if (
