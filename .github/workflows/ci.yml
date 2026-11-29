@@ -48,6 +48,23 @@ jobs:
       - name: Validate bundled profile catalog
         run: python -m ic2is2 profiles
 
+      - name: Install sensor tools for offline acceptance tests
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+          # Copy the official Telegraf 1.38.4 Alpine binary without starting the agent.
+          image=telegraf@sha256:bc94044d9ee214919eb0bdaad9c7559cdd62c62514c25ce9a403e7be721da05c
+          sensor_container=$(docker create --platform linux/amd64 "$image")
+          trap 'docker rm "$sensor_container" >/dev/null' EXIT
+          sensor_bin="$RUNNER_TEMP/ic2is2-sensor-bin"
+          mkdir -p "$sensor_bin"
+          docker cp "$sensor_container:/usr/bin/telegraf" "$sensor_bin/telegraf"
+          "$sensor_bin/telegraf" version
+          tshark --version
+          echo "$sensor_bin" >> "$GITHUB_PATH"
+
       - name: Run tests with coverage
         run: >-
           python -m pytest -q

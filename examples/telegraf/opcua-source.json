@@ -1,0 +1,20 @@
+{
+  "adapter": "telegraf",
+  "providerId": "provider-example",
+  "origin": "synthetic",
+  "mode": "opcua",
+  "sourceId": "process-probe",
+  "streamId": "tank-level",
+  "subjectId": "tank-a",
+  "clockId": "plc-source-utc",
+  "measurement": "tank_process",
+  "tags": {
+    "feed": "tank-a"
+  },
+  "fields": {
+    "level_mm": {
+      "name": "tank.level",
+      "unit": "mm"
+    }
+  }
+}

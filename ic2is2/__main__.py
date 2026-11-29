@@ -1,4 +1,4 @@
-"""Run FMU experiments, validate observations or rebuild experiment reports."""
+"""Collect observations, run FMU experiments or rebuild experiment reports."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from pathlib import Path
 from uuid import UUID
 
 from . import __version__
+from .acquisition import add_collect_arguments, collect
 from .capture import capture_connected_session, utc_now
 from .evidence import read_observations
 from .executor_lock import export_build_context, load_source_lock, verify_source_lock
@@ -225,11 +226,14 @@ def parse_args() -> argparse.Namespace:
         "verify-observations", help="Validate a UTF-8 JSON Lines file of observations"
     )
     observations.add_argument("path", type=Path)
+    add_collect_arguments(commands.add_parser("collect", help="Collect TShark or Telegraf metadata"))
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    if args.command == "collect":
+        return collect(args)
     if args.command == "verify-observations":
         with args.path.open("rb") as stream:
             count = sum(1 for _ in read_observations(stream))

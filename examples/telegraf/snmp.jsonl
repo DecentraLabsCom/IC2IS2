@@ -1,0 +1,1 @@
+{"name":"switch_interface","tags":{"feed":"port-a"},"timestamp":1700000000123456789,"fields":{"if_hc_in_octets":9876543210,"if_hc_out_octets":1234567890,"if_in_discards":7,"if_out_discards":0,"if_in_errors":0,"if_out_errors":1,"if_oper_status":1,"if_discontinuity_ticks":0,"agent_uptime_ticks":120010}}

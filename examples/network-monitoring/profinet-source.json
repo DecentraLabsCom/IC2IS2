@@ -1,0 +1,13 @@
+{
+  "adapter": "tshark",
+  "providerId": "fixture-provider",
+  "sourceId": "mirror-probe",
+  "streamId": "level-loop-feedback",
+  "subjectId": "field-link-a",
+  "clockId": "capture-clock",
+  "origin": "synthetic",
+  "protocol": "profinet-rt",
+  "sourceMac": "02:00:00:00:00:01",
+  "destinationMac": "02:00:00:00:00:02",
+  "frameId": 32768
+}

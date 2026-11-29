@@ -51,7 +51,7 @@ def validate_observation(record: dict[str, Any]) -> None:
         as_utc(source_time["at"])
 
 
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
@@ -67,7 +67,7 @@ def read_observations(stream: BinaryIO) -> Iterator[dict[str, Any]]:
         if len(line) > MAX_OBSERVATION_LINE_BYTES:
             raise ValueError(f"Observation at line {line_number} exceeds 64 KiB")
         try:
-            record = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_object)
+            record = json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
         except (ValueError, RecursionError):
             raise ValueError(f"Invalid observation JSON at line {line_number}") from None
         try:

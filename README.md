@@ -9,10 +9,9 @@ quality of service (QoS). The [project architecture](docs/architecture.md)
 defines continuous observation with a provider identity, controlled
 experiments with authorized access, and offline replay.
 
-The current package provides a shared observation format and a local
-verifier, plus capture and reporting for FMU control experiments. Continuous
-collection from provider sources and case-specific validation are the next
-implementation increments.
+The package collects field-network metadata with TShark, switch counters and
+process signals with Telegraf, and validates the resulting observations locally.
+It also captures and reports on FMU control experiments.
 
 ## Observation records
 
@@ -26,6 +25,18 @@ Python 3.12 or later and run the local schema verifier on a JSON Lines file.
 python -m pip install -e .
 python -m ic2is2 verify-observations observations.jsonl
 ```
+
+To try collection offline, import the two synthetic PROFINET RT frames below
+from the repository root. The collector creates a new file containing seven
+observations, including the 1 ms interval between the frames.
+
+```powershell
+python -m ic2is2 collect --config examples/network-monitoring/profinet-source.json --input examples/network-monitoring/profinet.tsv --output field-demo.jsonl
+python -m ic2is2 verify-observations field-demo.jsonl
+```
+
+See [provider collection](docs/provider-collection.md) for Telegraf examples,
+live acquisition, storage limits, and the checks for a physical installation.
 
 ## FMU experiments
 

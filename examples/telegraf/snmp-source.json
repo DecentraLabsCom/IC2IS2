@@ -1,0 +1,52 @@
+{
+  "adapter": "telegraf",
+  "providerId": "provider-example",
+  "origin": "synthetic",
+  "mode": "snmp",
+  "sourceId": "switch-probe",
+  "streamId": "if-counters",
+  "subjectId": "field-link-a",
+  "clockId": "telegraf-host-utc",
+  "measurement": "switch_interface",
+  "tags": {
+    "feed": "port-a"
+  },
+  "fields": {
+    "if_hc_in_octets": {
+      "name": "interface.inOctets",
+      "unit": "By"
+    },
+    "if_hc_out_octets": {
+      "name": "interface.outOctets",
+      "unit": "By"
+    },
+    "if_in_discards": {
+      "name": "interface.inDiscards",
+      "unit": "packets"
+    },
+    "if_out_discards": {
+      "name": "interface.outDiscards",
+      "unit": "packets"
+    },
+    "if_in_errors": {
+      "name": "interface.inErrors",
+      "unit": "packets"
+    },
+    "if_out_errors": {
+      "name": "interface.outErrors",
+      "unit": "packets"
+    },
+    "if_oper_status": {
+      "name": "interface.operStatus",
+      "unit": "1"
+    },
+    "if_discontinuity_ticks": {
+      "name": "interface.counterDiscontinuityTime",
+      "unit": "cs"
+    },
+    "agent_uptime_ticks": {
+      "name": "switch.uptime",
+      "unit": "cs"
+    }
+  }
+}
