@@ -33,8 +33,9 @@ provider configures one.
 ## Components and data flow
 
 The diagram shows the observation and experimental access paths. The local
-collector and evidence buffer support TShark and Telegraf. Evaluation windows,
-the experiment importer, and downstream services are planned.
+collector and evidence buffer support TShark and Telegraf. Configured offline
+replay evaluates closed observation windows. Live windows, the experiment
+importer, and downstream services are planned.
 
 ```mermaid
 flowchart LR
@@ -163,10 +164,11 @@ approved testbed for claims about a real deployment.
 | In the repository | [Common evidence validation](../ic2is2/evidence.py), the [observation schema](../ic2is2/schemas/observation-v1.schema.json), and offline `verify-observations`. |
 | In the repository | [Provider collection](provider-collection.md) from TShark and Telegraf, with approved field mappings and bounded local JSONL files. Synthetic fixtures exercise the acquisition path. |
 | In the repository | FMU experiments in `capture.py`, `gateway.py`, and `marketplace.py`. `store.py`, `analyzer.py`, and `report.py` handle the current experiment artifacts. The reservation path awaits a real run and provider correlation. See the [pilot status](pilot-lab-selection.md). |
-| First continuous integration | Enroll one provider source with a read or publish identity. Capture outside a reservation and record expected availability, missing data, and reconnects. Add the first evaluation window and replay path as consumers of these records. |
+| In the repository | [Offline replay](replay.md) evaluates tracking snapshots and producer-to-consumer relationships with configurable clocks and source selection. |
+| First continuous integration | Enroll one provider source with a read or publish identity. Capture outside a reservation and record expected availability, missing data, and reconnects. Evaluate the first closed physical window with replay. |
 | Use cases and validation | Add plant, network, and access sources according to the cases chosen. Establish baselines, cases, and validation tests for control faults, access and communication events, and QoS. Import current experiment artifacts into the shared analysis when implementing the QoS case. |
 | Subsequent proposal phases | Extend the processors to hybrid detection and fused indicators. Validate across providers, extend the initial IODA and MCP interfaces from T1, and add audit integrations according to the phase goals. |
 
 The first provider deployment must establish read permissions at the source
 and measure capture overhead, coverage and recovery. Closed evidence files are
-the input for the planned window and replay processors.
+the input for offline replay.

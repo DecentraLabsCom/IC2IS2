@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "plc",
+  "providerId": "synthetic-lab",
+  "flows": [
+    {
+      "id": "remote-input-to-plc-task",
+      "producer": {
+        "sourceId": "remote-input",
+        "streamId": "pressure",
+        "name": "sampled"
+      },
+      "consumer": {
+        "sourceId": "plc",
+        "streamId": "input-image",
+        "name": "consumed"
+      },
+      "deadlineMs": 20
+    },
+    {
+      "id": "plc-to-actuator",
+      "producer": {
+        "sourceId": "plc",
+        "streamId": "output",
+        "name": "calculated"
+      },
+      "consumer": {
+        "sourceId": "drive",
+        "streamId": "output",
+        "name": "applied"
+      },
+      "deadlineMs": 10
+    }
+  ],
+  "tracking": [
+    {
+      "id": "pressure",
+      "unit": "kPa",
+      "maxGapMs": 15,
+      "reference": {
+        "sourceId": "plc",
+        "streamId": "pressure",
+        "name": "reference"
+      },
+      "measured": {
+        "sourceId": "plc",
+        "streamId": "pressure",
+        "name": "measured"
+      },
+      "actuation": {
+        "sourceId": "plc",
+        "streamId": "pressure",
+        "name": "applied"
+      },
+      "eventFlows": [
+        "remote-input-to-plc-task"
+      ]
+    }
+  ],
+  "clocks": {
+    "remote-input": {
+      "basis": "monotonic",
+      "offsetNs": 0,
+      "uncertaintyNs": 1000000
+    },
+    "plc": {
+      "basis": "monotonic",
+      "offsetNs": 0,
+      "uncertaintyNs": 1000000
+    },
+    "drive": {
+      "basis": "monotonic",
+      "offsetNs": 0,
+      "uncertaintyNs": 1000000
+    }
+  }
+}

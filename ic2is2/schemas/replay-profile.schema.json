@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "providerId"],
+  "anyOf": [
+    { "required": ["flows"], "properties": { "flows": { "minItems": 1 } } },
+    { "required": ["tracking"], "properties": { "tracking": { "minItems": 1 } } }
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0.0" },
+    "id": { "$ref": "#/$defs/id" },
+    "providerId": { "$ref": "#/$defs/id" },
+    "clocks": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["basis", "offsetNs", "uncertaintyNs"],
+        "properties": {
+          "basis": { "enum": ["monotonic", "utc", "model"] },
+          "offsetNs": { "type": "integer" },
+          "uncertaintyNs": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "flows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "producer", "consumer"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "producer": { "$ref": "#/$defs/signal" },
+          "consumer": { "$ref": "#/$defs/signal" },
+          "deadlineMs": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "tracking": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "reference", "measured", "unit", "maxGapMs"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "reference": { "$ref": "#/$defs/signal" },
+          "measured": { "$ref": "#/$defs/signal" },
+          "actuation": { "$ref": "#/$defs/signal" },
+          "eventFlows": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/id" }
+          },
+          "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+          "maxGapMs": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}(?![\\s\\S])"
+    },
+    "signal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceId", "streamId", "name"],
+      "properties": {
+        "sourceId": { "$ref": "#/$defs/id" },
+        "streamId": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/id" },
+        "subjectId": { "$ref": "#/$defs/id" }
+      }
+    }
+  }
+}

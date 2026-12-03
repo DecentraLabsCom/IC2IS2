@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "drone",
+  "providerId": "synthetic-lab",
+  "flows": [
+    {
+      "id": "app-to-board-acceptance",
+      "producer": {
+        "sourceId": "app",
+        "streamId": "command",
+        "name": "emitted"
+      },
+      "consumer": {
+        "sourceId": "board",
+        "streamId": "commands",
+        "name": "accepted"
+      },
+      "deadlineMs": 15
+    },
+    {
+      "id": "app-to-first-control-cycle",
+      "producer": {
+        "sourceId": "app",
+        "streamId": "command",
+        "name": "emitted"
+      },
+      "consumer": {
+        "sourceId": "board",
+        "streamId": "commands",
+        "name": "in-use"
+      },
+      "deadlineMs": 15
+    },
+    {
+      "id": "camera-to-vision",
+      "producer": {
+        "sourceId": "camera",
+        "streamId": "frames",
+        "name": "captured"
+      },
+      "consumer": {
+        "sourceId": "vision",
+        "streamId": "frames",
+        "name": "in-use"
+      },
+      "deadlineMs": 30
+    }
+  ],
+  "tracking": [
+    {
+      "id": "pitch",
+      "unit": "deg",
+      "maxGapMs": 15,
+      "reference": {
+        "sourceId": "board",
+        "streamId": "pitch",
+        "name": "reference"
+      },
+      "measured": {
+        "sourceId": "board",
+        "streamId": "pitch",
+        "name": "measured"
+      },
+      "actuation": {
+        "sourceId": "board",
+        "streamId": "pitch",
+        "name": "applied"
+      },
+      "eventFlows": [
+        "app-to-first-control-cycle"
+      ]
+    },
+    {
+      "id": "roll",
+      "unit": "deg",
+      "maxGapMs": 15,
+      "reference": {
+        "sourceId": "board",
+        "streamId": "roll",
+        "name": "reference"
+      },
+      "measured": {
+        "sourceId": "board",
+        "streamId": "roll",
+        "name": "measured"
+      },
+      "actuation": {
+        "sourceId": "board",
+        "streamId": "roll",
+        "name": "applied"
+      },
+      "eventFlows": [
+        "app-to-first-control-cycle"
+      ]
+    },
+    {
+      "id": "app-telemetry",
+      "unit": "deg",
+      "maxGapMs": 15,
+      "reference": {
+        "sourceId": "board",
+        "streamId": "pitch",
+        "name": "reference"
+      },
+      "measured": {
+        "sourceId": "app",
+        "streamId": "telemetry",
+        "name": "displayed"
+      }
+    }
+  ],
+  "clocks": {
+    "app": {
+      "basis": "monotonic",
+      "offsetNs": 0,
+      "uncertaintyNs": 1000000
+    },
+    "board": {
+      "basis": "monotonic",
+      "offsetNs": 0,
+      "uncertaintyNs": 1000000
+    },
+    "camera": {
+      "basis": "monotonic",
+      "offsetNs": 0,
+      "uncertaintyNs": 1000000
+    },
+    "vision": {
+      "basis": "monotonic",
+      "offsetNs": 0,
+      "uncertaintyNs": 1000000
+    }
+  }
+}

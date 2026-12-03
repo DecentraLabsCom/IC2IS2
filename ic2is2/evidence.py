@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
@@ -60,7 +60,9 @@ def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def read_observations(stream: BinaryIO) -> Iterator[dict[str, Any]]:
+def read_observations(
+    stream: BinaryIO, *, on_line: Callable[[bytes], None] | None = None,
+) -> Iterator[dict[str, Any]]:
     """Read one validated UTF-8 JSON object per line without buffering the file."""
     lines = iter(lambda: stream.readline(MAX_OBSERVATION_LINE_BYTES + 1), b"")
     for line_number, line in enumerate(lines, start=1):
@@ -75,4 +77,6 @@ def read_observations(stream: BinaryIO) -> Iterator[dict[str, Any]]:
         except (ValueError, RecursionError):
             # The input may include fields that a provider should have filtered out.
             raise ValueError(f"Observation at line {line_number} does not match the schema") from None
+        if on_line is not None:
+            on_line(line)
         yield record

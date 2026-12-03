@@ -1,4 +1,4 @@
-# Observation format 1.0.0
+# Observation format 1.x
 
 An observation is a measurement or an event about a provider's equipment or
 infrastructure. The same [schema](../ic2is2/schemas/observation-v1.schema.json)
@@ -16,6 +16,13 @@ the FMU experiment manifest version.
 | `quality` | `good`, `uncertain`, or `bad` describes the reported quality of the observation. Stream health and expected cadence determine coverage during silence. |
 | `data` | A named measurement with a finite number, boolean, or numeric vector and a unit, or a named event with an optional reason code. Use `1` for dimensionless values. Provider mappings define the signal units and event semantics. |
 | `context` | Optional experiment `runId`, pseudonym `sessionRef`, or pseudonym `reservationRef`. These references are evidence for correlation and confer no permissions. Omit the object when there is no correlation to attach. |
+
+Version 1.1.0 adds optional `data.reference` on an event. It contains the
+producer observation's `source` object (`id`, `streamId`, `epochId` and
+`sequence`) within the same provider. The event's own source and time describe
+the receiving or consuming operation. This supports multiple uses of a single
+sample and distinct receipt and application events. Version 1.0.0 records can
+still be read and can serve as referenced observations. [Replay profiles](replay.md)
 
 Here is a single illustrative record displayed over multiple lines.
 
@@ -43,7 +50,7 @@ python -m ic2is2 verify-observations observations.jsonl
 ```
 
 The verifier checks file encoding, JSON, schema, and calendar dates. Evidence
-admission requires authenticated source registration. Window processors
-will check continuity, clock alignment, and coverage against that
-registration. The observation format can coexist with the
+admission requires authenticated source registration. Offline replay uses
+a configured profile to check clock comparability, link producer and consumer
+events, and evaluate tracking over valid intervals. The observation format can coexist with the
 existing experiment manifest and CSV artifacts.

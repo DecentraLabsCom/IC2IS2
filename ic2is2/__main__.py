@@ -23,6 +23,8 @@ from .executor_lock import export_build_context, load_source_lock, verify_source
 from .gateway import connect_gateway
 from .marketplace import authorize_gateway_session
 from .profiles import load_profile, profile_names, resolve_fmu
+from .replay import replay
+from .replay_report import render_replay
 from .report import comparison_report, run_report
 from .store import load_run, save_run, write_json
 
@@ -226,6 +228,11 @@ def parse_args() -> argparse.Namespace:
         "verify-observations", help="Validate a UTF-8 JSON Lines file of observations"
     )
     observations.add_argument("path", type=Path)
+    replay_command = commands.add_parser("replay", help="Analyze closed observation files offline")
+    replay_command.add_argument("--profile", required=True, type=Path)
+    replay_command.add_argument("--run-id", type=UUID)
+    replay_command.add_argument("--html", type=Path, help="Write a standalone report to a new file")
+    replay_command.add_argument("paths", type=Path, nargs="+")
     add_collect_arguments(commands.add_parser("collect", help="Collect TShark or Telegraf metadata"))
     return parser.parse_args()
 
@@ -234,6 +241,15 @@ def main() -> int:
     args = parse_args()
     if args.command == "collect":
         return collect(args)
+    if args.command == "replay":
+        result = replay(args.profile, args.paths, run_id=str(args.run_id) if args.run_id else None)
+        output = json.dumps(result, indent=2, sort_keys=True, allow_nan=False)
+        if args.html:
+            html = render_replay(result)
+            with args.html.open("x", encoding="utf-8") as file:
+                file.write(html)
+        print(output)
+        return 0
     if args.command == "verify-observations":
         with args.path.open("rb") as stream:
             count = sum(1 for _ in read_observations(stream))

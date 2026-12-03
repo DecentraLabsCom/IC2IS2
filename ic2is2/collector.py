@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -76,10 +76,14 @@ class JsonlCollector(AbstractContextManager["JsonlCollector"]):
             datetime.now(UTC).isoformat(timespec="microseconds")
             if received_at is None else received_at
         )
-        start = self._output.tell()
         pending: dict[str, int] = {}
-        batch = bytearray()
-        count = 0
+        count = self.write_observations(self._measurements(measurements, received_at, pending))
+        self._sequences.update(pending)
+        return count
+
+    def _measurements(
+        self, measurements: Iterable[Measurement], received_at: str, pending: dict[str, int],
+    ) -> Iterator[dict]:
         for sample in measurements:
             stream_id = sample.stream_id
             sequence = pending.get(stream_id, self._sequences.get(stream_id, 0))
@@ -87,7 +91,8 @@ class JsonlCollector(AbstractContextManager["JsonlCollector"]):
                 None if sample.source_at is None
                 else {"basis": "utc", "clockId": sample.clock_id, "at": sample.source_at}
             )
-            record = {
+            pending[stream_id] = sequence + 1
+            yield {
                 "schemaVersion": "1.0.0",
                 "providerId": self._provider_id,
                 "subject": {"type": sample.subject_type, "id": sample.subject_id},
@@ -105,17 +110,24 @@ class JsonlCollector(AbstractContextManager["JsonlCollector"]):
                     "value": sample.value, "unit": sample.unit,
                 },
             }
+    def write_observations(self, records: Iterable[dict]) -> int:
+        """Append normalized records from the registered producer, retaining native identity."""
+        start = self._output.tell()
+        batch = bytearray()
+        count = 0
+        for record in records:
             try:
                 validate_observation(record)
             except ValueError:
                 raise ValueError("Invalid normalized observation") from None
+            if record["providerId"] != self._provider_id or record["source"]["id"] != self._source_id:
+                raise ValueError("Observation does not belong to the registered producer")
             encoded = json.dumps(record, separators=(",", ":"), allow_nan=False).encode() + b"\n"
             if len(encoded) > MAX_OBSERVATION_LINE_BYTES:
                 raise ValueError("Normalized observation exceeds the JSONL line limit")
             if start + len(batch) + len(encoded) > self._max_bytes:
                 raise ValueError("Collector output would exceed its byte limit")
             batch.extend(encoded)
-            pending[stream_id] = sequence + 1
             count += 1
         if batch:
             try:
@@ -125,7 +137,6 @@ class JsonlCollector(AbstractContextManager["JsonlCollector"]):
                 self._output.seek(start)
                 self._output.truncate()
                 raise
-            self._sequences.update(pending)
         return count
 
     def __exit__(

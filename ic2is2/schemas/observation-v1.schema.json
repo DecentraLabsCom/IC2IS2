@@ -8,7 +8,7 @@
     "domain", "sourceTime", "receivedAt", "quality", "data"
   ],
   "properties": {
-    "schemaVersion": { "const": "1.0.0" },
+    "schemaVersion": { "enum": ["1.0.0", "1.1.0"] },
     "providerId": { "$ref": "#/$defs/identifier" },
     "subject": {
       "type": "object",
@@ -94,7 +94,8 @@
           "properties": {
             "kind": { "const": "event" },
             "name": { "$ref": "#/$defs/identifier" },
-            "reasonCode": { "$ref": "#/$defs/identifier" }
+            "reasonCode": { "$ref": "#/$defs/identifier" },
+            "reference": { "$ref": "#/properties/source" }
           }
         }
       ]
@@ -110,6 +111,8 @@
       }
     }
   },
+  "if": { "properties": { "schemaVersion": { "const": "1.0.0" } } },
+  "then": { "properties": { "data": { "not": { "required": ["reference"] } } } },
   "$defs": {
     "identifier": {
       "type": "string",

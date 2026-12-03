@@ -38,6 +38,12 @@ python -m ic2is2 verify-observations field-demo.jsonl
 See [provider collection](docs/provider-collection.md) for Telegraf examples,
 live acquisition, storage limits, and the checks for a physical installation.
 
+Analyze a closed observation window from one or more JSONL files with
+`python -m ic2is2 replay --profile PROFILE OBSERVATIONS`. The output contains
+tracking and producer-to-consumer results, with an optional standalone HTML
+report. Follow the [offline replay guide](docs/replay.md) for the runnable
+drone and PLC examples, signal configuration and clock handling.
+
 ## FMU experiments
 
 For local fixture capture, install Git and Docker with Linux containers. Keep
