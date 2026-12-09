@@ -14,6 +14,7 @@ updates:
 
   - package-ecosystem: pip
     directory: /
+    versioning-strategy: increase
     schedule:
       interval: weekly
       day: monday
